@@ -208,14 +208,25 @@ export function weightPlan({ profile, currentKg, targetKg, today, targetDate, ex
 }
 
 /**
+ * The average total calories burned (resting + active, e.g. from Whoop) over the last 7 finished days that have it.
+ * `days` is state.health.days; today is left out because its total is still growing. Returns { kcal, n } or null.
+ */
+export function recentTotalBurn(days, today) {
+  const xs = [];
+  for (let i = 1; i <= 7; i++) { const v = Number(days?.[addDays(today, -i)]?.burn?.total); if (v > 0) xs.push(v); }
+  return xs.length ? { kcal: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length), n: xs.length } : null;
+}
+
+/**
  * When will you reach a target weight, at the calories you eat and burn?
  *   eatKcal       calories you eat on a usual day
  *   sundayKcal    what you eat on Sundays, if it's different (optional)
  *   exerciseKcal  active calories a day (Active Energy on Apple Watch), with exerciseDays 7, or per workout with fewer days
  *   restingKcal   your own resting burn (optional; otherwise estimated, including a normal day's movement)
+ *   totalKcal     total calories burned a day, resting included (e.g. Whoop). When given it is the burn, and exercise is not added again
  * Uses 7,700 kcal for a kilo. Works from today and your latest weight, so it moves as you weigh in.
  */
-export function weightEta({ profile, currentKg, targetKg, today, eatKcal, sundayKcal = null, exerciseKcal = 0, exerciseDays = 7, restingKcal = null }) {
+export function weightEta({ profile, currentKg, targetKg, today, eatKcal, sundayKcal = null, exerciseKcal = 0, exerciseDays = 7, restingKcal = null, totalKcal = null, totalSource = 'typed' }) {
   if (!profile || !(currentKg > 0) || !(targetKg > 0)) return { ok: false, why: 'missing' };
   const eat = Number(eatKcal);
   if (!(eat > 0)) return { ok: false, why: 'eat' };
@@ -224,7 +235,8 @@ export function weightEta({ profile, currentKg, targetKg, today, eatKcal, sunday
   const teen = profile.age < 18;
   const resting = Number(restingKcal) > 0 ? Math.round(Number(restingKcal)) : null;
   const exAvg = Math.round((Math.max(0, Number(exerciseKcal) || 0) * Math.min(7, Math.max(0, Number(exerciseDays) || 0))) / 7);
-  const bmr = resting ?? t.bmr, base = resting ?? t.maintenance, burn = base + exAvg;
+  const total = Number(totalKcal) > 0 ? Math.round(Number(totalKcal)) : null; // a whole-day burn (e.g. Whoop) already includes resting and active
+  const bmr = resting ?? t.bmr, base = total ?? resting ?? t.maintenance, burn = total ?? base + exAvg;
   const sun = Number(sundayKcal) > 0 ? Number(sundayKcal) : null;
   const avg = sun ? (eat * 6 + sun) / 7 : eat;          // the week's average, Sundays included
   const gap = burn - avg;                                 // + means eating under your burn
@@ -252,7 +264,7 @@ export function weightEta({ profile, currentKg, targetKg, today, eatKcal, sunday
   if (teen) notes.push({ t: 'Check with a doctor', s: 'Under 18, any weight-loss plan is best agreed with a doctor.' });
   return {
     ok: true, mode: 'eta', dir, status, change: r1(change),
-    bmr, base, exAvg, burn, customResting: !!resting,
+    bmr, base, exAvg: total ? 0 : exAvg, burn, customResting: !!resting, totalBurn: !!total, burnSource: total ? totalSource : 'estimate',
     avgIntake: Math.round(avg), gap: Math.round(gap), paceKgWeek: Math.round(pace * 100) / 100,
     days, weeks: days != null ? r1(days / 7) : null, date, suggest,
     weekday: roundTo(eat, 5), sunday: roundTo(sun ?? eat, 5),

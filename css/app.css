@@ -578,7 +578,12 @@ textarea.input { min-height: 88px; resize: vertical; font: 14px/1.4 ui-monospace
 .scan-box { position: relative; border-radius: 18px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
 .scan-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-box .aim { position: absolute; left: 12%; right: 12%; top: 38%; bottom: 38%; border: 2px solid rgba(255, 255, 255, .85); border-radius: 12px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .25); }
-.wspark { width: 100%; height: 54px; margin-top: 10px; color: var(--accent); }
+.wspark { width: 100%; height: auto; max-height: 120px; margin-top: 10px; color: var(--accent); display: block; overflow: visible; }
+.wspark .wline { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: .6; }
+.wspark .wdot { fill: var(--bg-2); stroke: currentColor; stroke-width: 2; }
+.wspark .wdot.last { fill: currentColor; }
+:root[data-theme="light"] .wspark .wdot { fill: #fff; }
+:root[data-theme="light"] .wspark .wdot.last { fill: currentColor; }
 
 /* food names in the picker can be long ("Chicken Darjeeling Steam Momo"): let them wrap */
 .row[data-pick-food] .t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }

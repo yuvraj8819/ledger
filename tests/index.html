@@ -19,6 +19,7 @@ import * as S from '../js/store.js';
 import * as H from '../js/health.js';
 import * as N from '../js/nutrition.js';
 import * as F from '../js/foods.js';
+import * as WC from '../js/weightchart.js';
 
 const results = [];
 const test = (name, fn) => { try { fn(); results.push([name, true]); } catch (e) { results.push([name, false, e.message]); } };
@@ -616,6 +617,48 @@ test('foods: Amul products and cheeses can be found', () => {
   if (!F.BRAND_GROUPS.includes('Amul')) throw new Error('missing Amul group');
   const slice = F.searchFoods('amul cheese slice', [], { limit: 5 }).find((f) => f.name === 'Processed cheese slice');
   eq(slice.brand, 'Amul'); eq(slice.n.kcal, 65); eq(slice.diet, 'veg');
+});
+
+// ---- total calories burned (Whoop) in "when will I get there?"
+{
+  const P3 = { sex: 'male', age: 25, heightCm: 175, bodyFat: null };
+  const eta = (o) => N.weightEta({ profile: P3, currentKg: 80, targetKg: 77, today: '2026-11-24', eatKcal: 2000, ...o });
+  test('total burn: used directly, active calories are not added again', () => {
+    const r = eta({ totalKcal: 2600, exerciseKcal: 700, exerciseDays: 7, restingKcal: 1800, totalSource: 'typed' });
+    eq(r.burn, 2600); eq(r.gap, 600); eq(r.exAvg, 0); eq(r.totalBurn, true); eq(r.burnSource, 'typed'); eq(r.days, 39);
+    eq(eta({ restingKcal: 1800, exerciseKcal: 700 }).burn, 2500); eq(eta({}).totalBurn, false); eq(eta({}).burnSource, 'estimate');
+  });
+  test('total burn: safety notes still apply (under resting burn, too fast, never)', () => {
+    const r = eta({ eatKcal: 1100, totalKcal: 3000, restingKcal: 1800 });
+    eq(r.notes.some((n) => /resting burn/.test(n.t)), true); eq(r.notes.some((n) => /faster than/.test(n.t)), true);
+    eq(eta({ eatKcal: 2700, totalKcal: 2600 }).status, 'never');
+  });
+  test('recent total burn: average of the last 7 days that have one, today left out', () => {
+    const days = { '2026-11-23': { burn: { total: 2600 } }, '2026-11-22': { burn: { total: 2400 } }, '2026-11-21': {}, '2026-11-24': { burn: { total: 900 } }, '2026-11-10': { burn: { total: 9999 } } };
+    eq(N.recentTotalBurn(days, '2026-11-24'), { kcal: 2500, n: 2 });
+    eq(N.recentTotalBurn({}, '2026-11-24'), null); eq(N.recentTotalBurn(undefined, '2026-11-24'), null);
+  });
+}
+// ---- weight chart
+test('weight chart: smooth curve through every weigh-in, with a dot on each', () => {
+  const w = [['2026-11-01', 82], ['2026-11-03', 81.4], ['2026-11-04', 81.5], ['2026-11-10', 80.2], ['2026-11-12', 80.2]].map(([date, kg]) => ({ date, kg }));
+  const svg = WC.weightChartSvg(w);
+  eq((svg.match(/<circle/g) || []).length, 5); eq(/<path class="wline" d="M[\d.]+ [\d.]+C/.test(svg), true); eq(svg.includes('<polyline'), false);
+  const pts = WC.chartPoints(w);
+  const d = WC.monotonePath(pts); eq((d.match(/C/g) || []).length, 4);
+  // gentle: no control point strays more than a third of the way outside its segment's y range, plus a pixel
+  const nums = d.replace(/[MC]/g, ' ').trim().split(/\s+/).map(Number);
+  for (let i = 0; i < 4; i++) { const y0 = pts[i].y, y1 = pts[i + 1].y, r = Math.abs(y1 - y0), lo = Math.min(y0, y1) - r / 3 - 1, hi = Math.max(y0, y1) + r / 3 + 1; const c1y = nums[2 + i * 6 + 1], c2y = nums[2 + i * 6 + 3]; if (c1y < lo || c1y > hi || c2y < lo || c2y > hi) throw new Error('swing in segment ' + i); }
+  eq(WC.weightChartSvg([]), ''); eq((WC.weightChartSvg([{ date: '2026-11-01', kg: 80 }]).match(/<circle/g) || []).length, 1);
+  eq((WC.weightChartSvg(Array.from({ length: 30 }, (_, i) => ({ date: `2026-10-${String(i + 1).padStart(2, '0')}`, kg: 80 - i / 10 }))).match(/<circle/g) || []).length, 14);
+});
+test('foods: restaurant soups and cafe extras can be found, with the right diet', () => {
+  const one = (q, name) => { const f = F.searchFoods(q, [], { limit: 60 }).find((x) => x.name === name); if (!f) throw new Error(`"${q}" should find "${name}"`); return f; };
+  eq(one('tomato soup', 'Tomato soup (restaurant)').diet, 'veg'); eq(one('cream of tomato', 'Cream of tomato soup').n.kcal, 4 * 3 + 4 * 15 + 9 * 8);
+  eq(one('chicken manchow', 'Chicken manchow soup').diet, 'nonveg'); eq(one('talumein', 'Chicken talumein soup').diet, 'nonveg'); eq(one('talumein', 'Veg talumein soup').diet, 'veg');
+  eq(one('tom yum', 'Tom yum soup (chicken)').diet, 'nonveg'); one('cream of mushroom', 'Cream of mushroom soup'); one('clear soup', 'Clear veg soup'); one('shorba', 'Murg yakhni shorba');
+  eq(one('egg drop', 'Egg drop soup').diet, 'egg'); eq(one('tiramisu', 'Tiramisu').diet, 'egg'); one('croissant', 'Croissant (plain)');
+  eq(F.FOODS.filter((f) => f.group === 'Restaurant soups').every((f) => f.serving.g >= 15 && f.n.kcal >= 0), true);
 });
 
 const failed = results.filter((r) => !r[1]);

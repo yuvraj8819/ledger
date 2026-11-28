@@ -6,6 +6,7 @@ import * as H from './health.js';
 import * as N from './nutrition.js';
 import * as F from './foods.js';
 import * as SC from './scan.js';
+import * as WC from './weightchart.js';
 
 // ================================================================ state
 let state = S.load();
@@ -1535,14 +1536,61 @@ function waterCard(d) {
 function weightCard() {
   const w = state.health.weights.slice().sort((a, b) => a.date.localeCompare(b.date));
   const last = w.at(-1); const trend = N.weightTrend(w, today());
-  const pts = w.slice(-14);
-  const lo = Math.min(...pts.map((x) => x.kg)), hi = Math.max(...pts.map((x) => x.kg));
-  const spark = pts.length > 1 ? `<svg class="wspark" viewBox="0 0 300 60" preserveAspectRatio="none"><polyline fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" points="${pts.map((x, i) => `${(i / (pts.length - 1)) * 300},${hi === lo ? 30 : 54 - ((x.kg - lo) / (hi - lo)) * 48}`).join(' ')}"/></svg>` : '';
+  const spark = WC.weightChartSvg(w);
   return `<section class="card h-card">
     <div class="head"><div class="eyebrow">${I.scale} Weight</div><span class="faint" style="font-size:12px">${w.length} weigh-in${w.length === 1 ? '' : 's'}</span></div>
     ${last ? `<div class="kc-row"><div><div class="h-big num">${last.kg}<small>kg</small></div><div class="faint" style="font-size:12.5px;margin-top:2px">${esc(fmtDay(last.date))}</div></div>${trend != null ? `<div class="eaten"><span class="eyebrow">10-day avg</span><b class="num">${trend}</b></div>` : ''}</div>${spark}` : '<p class="faint" style="font-size:13.5px;margin:8px 0 0">Weigh in first thing in the morning for numbers you can compare.</p>'}
     <div class="h-btns"><input class="input num" id="h-wkg" inputmode="decimal" placeholder="${last ? last.kg : 'kg'}" style="flex:1"><button class="btn accent" data-act="h-weigh" style="flex:0 0 auto;width:auto;padding:12px 22px">Log</button></div>
+    ${w.length ? `<button class="link" data-act="h-weights" style="margin-top:10px">See and edit weigh-ins</button>` : ''}
   </section>`;
+}
+
+// ---------------------------------------------------------------- edit past weigh-ins
+/** After a weigh-in is changed or deleted: the latest weigh-in becomes the profile weight, and targets follow, like logging one. */
+function weightsChanged(msg) {
+  const h = state.health, t = today();
+  const last = h.weights.slice().sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+  if (last && h.profile) { h.profile.weightKg = last.kg; const tg = TG(); if (h.autoGoal !== false && tg) { h.calorieGoal = tg.target; if (h.days[t]) delete h.days[t].rules; } }
+  if (syncPlanGoal() && h.days[t]) delete h.days[t].rules;
+  healthCommit(msg);
+}
+/** Every weigh-in, newest first. Tap one to change its kg or date, or delete it. */
+function weightsSheet() {
+  const rows = () => {
+    const w = state.health.weights.slice().sort((a, b) => b.date.localeCompare(a.date));
+    if (!w.length) return '<p class="lead">No weigh-ins yet.</p>';
+    return w.map((x, i) => {
+      const prev = w[i + 1]; const dl = prev ? Math.round((x.kg - prev.kg) * 10) / 10 : null;
+      return `<button class="line-item" data-wedit="${esc(x.date)}" style="width:100%;text-align:left;background:none;border:0;color:inherit;font:inherit;cursor:pointer"><div class="grow"><div class="t">${esc(fmtDay(x.date))}</div><div class="s">${esc(x.date)}${dl != null && dl !== 0 ? ` · ${dl > 0 ? '+' : '−'}${Math.abs(dl)} kg` : ''}</div></div><b class="num">${x.kg} kg</b></button>`;
+    }).join('');
+  };
+  const sh = openSheet('Weigh-ins', `<div id="w-list">${rows()}</div>`);
+  const redraw = () => { const el = $('#w-list', sh); if (el) el.innerHTML = rows(); };
+  sh.addEventListener('click', (ev) => { const b = ev.target.closest('[data-wedit]'); if (b) weightEditSheet(b.dataset.wedit, redraw); });
+}
+function weightEditSheet(date, onDone) {
+  const h = state.health, t = today();
+  const entry = h.weights.find((x) => x.date === date); if (!entry) return;
+  const sh = openSheet('Edit weigh-in', `
+    <div class="field" style="margin-top:0"><label class="eyebrow" for="we-kg">Weight</label><div class="amount-box" style="margin-top:8px"><input id="we-kg" class="num" inputmode="decimal" value="${entry.kg}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">kg</span></div></div>
+    <div class="field"><label class="eyebrow" for="we-date">Date</label><input class="input num" type="date" id="we-date" value="${esc(entry.date)}" max="${t}"></div>
+    <div class="btn-row stick"><button class="btn danger" data-we-del style="flex:0 0 auto;width:auto;padding:0 18px">Delete</button><button class="btn accent" data-we-save>Save</button></div>`);
+  sh.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-we-del]')) {
+      const i = h.weights.indexOf(entry); if (i < 0) return;
+      const copy = { ...entry };
+      h.weights.splice(i, 1); closeSheet(); weightsChanged(`${copy.kg} kg deleted`);
+      toast(`${copy.kg} kg deleted`, { label: 'Undo', run: () => { if (!h.weights.some((x) => x.date === copy.date)) h.weights.push(copy); weightsChanged('Weigh-in restored'); onDone?.(); } });
+      onDone?.(); return;
+    }
+    if (!ev.target.closest('[data-we-save]')) return;
+    const kg = Number(($('#we-kg', sh).value || '').replace(',', '.')), nd = $('#we-date', sh).value;
+    if (!(kg >= 25 && kg <= 300)) return warn('Enter the weight in kg, 25 to 300');
+    if (!nd || nd > t) return warn('Pick a date up to today');
+    if (nd !== entry.date && h.weights.some((x) => x.date === nd)) return warn('There is already a weigh-in on that day. Edit or delete that one');
+    entry.kg = kg; entry.date = nd;
+    closeSheet(); weightsChanged(`Weigh-in saved: ${kg} kg`); onDone?.();
+  });
 }
 
 // ---------------------------------------------------------------- weight goal plan
@@ -1552,7 +1600,13 @@ function planNow() {
   const h = state.health, pl = h.plan;
   if (!pl || !h.profile) return null;
   const common = { profile: h.profile, currentKg: latestWeight(), targetKg: pl.targetKg, today: today(), exerciseKcal: pl.exerciseKcal, exerciseDays: pl.exerciseDays, sundayKcal: pl.sundayKcal, restingKcal: pl.restingKcal };
-  return pl.mode === 'eta' ? N.weightEta({ ...common, eatKcal: pl.eatKcal }) : N.weightPlan({ ...common, targetDate: pl.targetDate });
+  return pl.mode === 'eta' ? N.weightEta({ ...common, eatKcal: pl.eatKcal, ...totalBurnFor(pl.totalKcal) }) : N.weightPlan({ ...common, targetDate: pl.targetDate });
+}
+/** Total daily burn for "When will I get there?": what you typed, else the 7-day average from Whoop, else nothing (estimate). */
+function totalBurnFor(typed) {
+  if (Number(typed) > 0) return { totalKcal: Number(typed), totalSource: 'typed' };
+  const a = N.recentTotalBurn(state.health.days, today());
+  return a ? { totalKcal: a.kcal, totalSource: `avg${a.n}` } : {};
 }
 /** What you've actually been eating: the average of the last 7 finished days with food logged (2 or more days). */
 function recentIntake() {
@@ -1578,7 +1632,7 @@ function releasePlanGoal() {
   const tg = TG(); if (tg) { h.calorieGoal = tg.target; h.autoGoal = true; }
 }
 
-const burnLine = (r) => `You burn about ${nf0.format(r.burn)} a day: ${nf0.format(r.base)} ${r.customResting ? 'resting (your number)' : 'resting and daily life'}${r.exAvg ? `, plus ${nf0.format(r.exAvg)} active` : ''}.`;
+const burnLine = (r) => r.totalBurn ? `You burn about ${nf0.format(r.burn)} a day in total, resting included (${r.burnSource === 'typed' ? 'the number you entered' : `your average over the last ${r.burnSource.slice(3)} day${r.burnSource === 'avg1' ? '' : 's'} with a total from Whoop`}).` : `You burn about ${nf0.format(r.burn)} a day: ${nf0.format(r.base)} ${r.customResting ? 'resting (your number)' : 'resting and daily life'}${r.exAvg ? `, plus ${nf0.format(r.exAvg)} active` : ''}.`;
 const notesHtml = (notes) => `<div class="notes">${notes.map((n) => `<div class="note ${n.warn ? 'warn' : ''}"><b>${esc(n.t)}</b><span>${esc(n.s)}</span></div>`).join('')}</div>`;
 
 function planResultHtml(r, { targetKg, targetDate }) {
@@ -1659,11 +1713,12 @@ const r1 = (x) => Math.round(x * 10) / 10;
 function planSheet() {
   const h = state.health, old = h.plan, t = today();
   const avg = recentIntake();
+  const whoopAvg = N.recentTotalBurn(h.days, t);
   const est = N.targets({ ...h.profile, weightKg: latestWeight() || h.profile.weightKg, activity: 'sedentary', goal: 'maintain', pace: 0 });
   const f = {
     mode: old?.mode === 'eta' ? 'eta' : 'date', cur: latestWeight(), target: old?.targetKg ?? '',
     date: old?.targetDate && old.mode !== 'eta' ? old.targetDate : C.addDays(t, 56),
-    ex: old?.exerciseKcal ?? 0, exd: old?.exerciseDays ?? 7, sun: old?.sundayKcal ?? '', rest: old?.restingKcal ?? '',
+    ex: old?.exerciseKcal ?? 0, exd: old?.exerciseDays ?? 7, sun: old?.sundayKcal ?? '', tot: old?.totalKcal ?? '', rest: old?.restingKcal ?? '',
     eat: old?.eatKcal ?? avg ?? h.calorieGoal, apply: old ? !!old.apply : true, applyTouched: !!old,
   };
   const field = (id, label, val, unit, mode = 'decimal', hint = '') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box" style="margin-top:8px"><input id="${id}" class="num" inputmode="${mode}" value="${val ?? ''}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">${unit}</span></div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
@@ -1675,7 +1730,8 @@ function planSheet() {
     <div class="opts" style="margin-top:6px">${field('pl-cur', 'Weight now', f.cur, 'kg')}${field('pl-target', 'Target weight', f.target, 'kg')}</div>
     ${eta
       ? `${field('pl-eat', 'Calories I eat a day', f.eat, 'kcal', 'numeric', avg ? `Your last 7 days average ${nf0.format(avg)} kcal. <button class="link" data-use-avg style="font-size:12.5px;padding:6px 4px;margin:-6px -4px">Use that</button>` : 'A usual day. Log food for a few days and Balance can fill this in from what you ate.')}
-         ${field('pl-ex', 'Active calories I burn a day', f.ex, 'kcal', 'numeric', 'Exercise and movement: the Active Energy number on your Apple Watch, or in the Health app.')}`
+         ${field('pl-tot', 'Total calories I burn a day (includes resting burn, e.g. from Whoop)', f.tot, 'kcal', 'numeric', whoopAvg ? `Leave it empty to use your Whoop average of ${nf0.format(whoopAvg.kcal)} kcal over the last ${whoopAvg.n} day${whoopAvg.n === 1 ? '' : 's'}. Type one to override it.` : 'The whole day, resting and active together, as Whoop reports it. Leave it empty to work it out from the two numbers below.')}
+         ${field('pl-ex', 'Active calories I burn a day', f.ex, 'kcal', 'numeric', 'Only used if you give no total above: exercise and movement, the Active Energy number on your Apple Watch, or in the Health app.')}`
       : `<div class="field"><label class="eyebrow" for="pl-date">Reach it by</label><input class="input num" type="date" id="pl-date" value="${f.date}" min="${C.addDays(t, 1)}">
            <div class="chips wrap" style="margin-top:10px">${[[4, '4 weeks'], [8, '8 weeks'], [12, '12 weeks'], [26, '6 months']].map(([w, l]) => `<button class="chip" data-wk="${w}">${l}</button>`).join('')}</div></div>
          <div class="opts">${field('pl-ex', 'Active calories per workout', f.ex, 'kcal', 'numeric', 'What a workout burns, from your Watch or the machine.')}${field('pl-exd', 'Workout days', f.exd, 'a week', 'numeric', 'Days a week, 1 to 7.')}</div>`}
@@ -1689,11 +1745,11 @@ function planSheet() {
   const el = $('.sheet-body', sh);
   const num = (id) => { const v = ($(id, sh)?.value || '').replace(/,/g, '').trim(); return v === '' ? null : Number(v); };
   const pull = () => {
-    f.cur = num('#pl-cur'); f.target = num('#pl-target'); f.ex = num('#pl-ex') ?? 0; f.sun = num('#pl-sun'); f.rest = num('#pl-rest');
+    f.cur = num('#pl-cur'); f.target = num('#pl-target'); f.ex = num('#pl-ex') ?? 0; f.sun = num('#pl-sun'); f.rest = num('#pl-rest'); if ($('#pl-tot', sh)) f.tot = num('#pl-tot');
     if (f.mode === 'eta') { f.eat = num('#pl-eat'); f.exd = 7; } else { f.date = $('#pl-date', sh).value; f.exd = num('#pl-exd') ?? 0; }
   };
   const compute = () => {
-    const c = { profile: h.profile, currentKg: f.cur, targetKg: f.target, today: t, exerciseKcal: f.ex, exerciseDays: f.exd, sundayKcal: f.sun, restingKcal: f.rest };
+    const c = { profile: h.profile, currentKg: f.cur, targetKg: f.target, today: t, exerciseKcal: f.ex, exerciseDays: f.exd, sundayKcal: f.sun, restingKcal: f.rest, ...(f.mode === 'eta' ? totalBurnFor(f.tot) : {}) };
     return f.mode === 'eta' ? N.weightEta({ ...c, eatKcal: f.eat }) : N.weightPlan({ ...c, targetDate: f.date });
   };
   const show = () => { pull(); $('#pl-res', sh).innerHTML = f.mode === 'eta' ? etaResultHtml(compute(), { targetKg: f.target }) : planResultHtml(compute(), { targetKg: f.target, targetDate: f.date }); };
@@ -1724,6 +1780,7 @@ function planSheet() {
     if (!eta && !(f.date > t)) return warn('Pick a date after today');
     if (!(f.ex >= 0 && f.ex <= 3000)) return warn('Active calories should be 0 to 3,000');
     if (!eta && f.ex > 0 && !(f.exd >= 1 && f.exd <= 7)) return warn('Workout days should be 1 to 7 a week');
+    if (eta && f.tot != null && !(f.tot >= 1000 && f.tot <= 8000)) return warn('Total calories burned should be 1,000 to 8,000, or empty');
     if (f.rest != null && !(f.rest >= 800 && f.rest <= 4000)) return warn('Resting calories should be 800 to 4,000, or empty');
     if (f.sun != null && !(f.sun >= 500 && f.sun <= 6000)) return warn('Sunday calories should be 500 to 6,000, or empty');
     const r = compute(); if (!r.ok) return warn('Check the numbers');
@@ -1735,7 +1792,7 @@ function planSheet() {
     h.plan = {
       mode: f.mode, startKg: f.cur, startDate: t, targetKg: f.target,
       targetDate: eta ? (r.date || C.addDays(t, 365)) : f.date, eatKcal: eta ? f.eat : null,
-      exerciseKcal: f.ex, exerciseDays: f.exd, sundayKcal: f.sun, restingKcal: f.rest || null, apply: f.apply,
+      exerciseKcal: f.ex, exerciseDays: f.exd, sundayKcal: f.sun, restingKcal: f.rest || null, totalKcal: eta ? f.tot || null : null, apply: f.apply,
     };
     if (f.apply) syncPlanGoal(); else { h.planSunday = null; if (wasApplied) releasePlanGoal(); }
     if (h.days[t]) delete h.days[t].rules;
@@ -2103,6 +2160,7 @@ document.addEventListener('click', (ev) => {
       if (el.dataset.ml === 'undo') list.pop(); else list.push(Number(el.dataset.ml));
       S.save(state); render(); break;
     }
+    case 'h-weights': weightsSheet(); break;
     case 'h-weigh': {
       const kg = Number(($('#h-wkg')?.value || '').replace(',', '.'));
       if (!(kg >= 25 && kg <= 300)) { warn('Enter your weight in kg'); break; }

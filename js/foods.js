@@ -7,6 +7,7 @@
 import { MORE } from './foods_more.js';
 import { PANTRY } from './foods_pantry.js';
 import { AMUL } from './foods_amul.js'; // Amul milk, dairy, cheese, paneer, butter, ghee, ice cream // sauces, condiments, dry pasta and raw staples
+import { RESTAURANT } from './foods_restaurant.js'; // restaurant soups and cafe extras (estimates)
 import { MENUS } from './foods_menus.js';
 import { OFFICIAL } from './foods_official.js';
 
@@ -423,7 +424,7 @@ export const dietOk = (food, diets) => !diets || !food.diet || diets.includes(fo
 
 const mk = (group, brand, [name, label, g, kcal, p, c, f, fib, sug, na, aliases = '', diet], extra = {}) => ({
   id: `db:${slug(brand + ' ' + name + (extra.size || ''))}`, name: extra.name || name, brand: GENERIC.includes(brand) ? '' : brand,
-  group, brandGroup: brand, aliases, serving: { label: extra.label || label, g: extra.g || g }, unit: brand === 'Drinks' || brand === 'Starbucks' || /\b(milk|lassi|chaas|kool|juice|soup|shake|coconut water|lemonade|jaljeera|panna|thandai|chai|coffee)\b/i.test(name) ? 'ml' : 'g',
+  group, brandGroup: brand, aliases, serving: { label: extra.label || label, g: extra.g || g }, unit: brand === 'Drinks' || brand === 'Starbucks' || /\b(milk|lassi|chaas|kool|juice|soup|shake|coconut water|lemonade|jaljeera|panna|thandai|chai|coffee|shorba|mojito|mocktail|cooler|latte|iced tea|cold brew|hot chocolate)\b/i.test(name) ? 'ml' : 'g',
   n: { kcal, p, c, f, fib, sug, na }, source: 'db', diet: dietOf(name, brand, diet || OVERRIDES[name]),
   ...official(brand, extra.name || name, extra),
 });
@@ -436,7 +437,7 @@ function official(brand, name, extra) {
 const times = (row, x) => { const r = row.slice(); for (const i of [2, 3, 4, 5, 6, 7, 8, 9]) r[i] = i === 3 || i === 9 || i === 2 ? Math.round(row[i] * x) : Math.round(row[i] * x * 10) / 10; return r; };
 
 const ALL = {};
-for (const src of [DATA, MORE, MENUS, PANTRY, AMUL]) for (const [group, [brand, rows]] of Object.entries(src)) {
+for (const src of [DATA, MORE, MENUS, PANTRY, AMUL, RESTAURANT]) for (const [group, [brand, rows]] of Object.entries(src)) {
   if (ALL[group]) ALL[group][1] = ALL[group][1].concat(rows); else ALL[group] = [brand, rows.slice()];
 }
 
