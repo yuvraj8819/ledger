@@ -661,3 +661,32 @@ textarea.input { min-height: 88px; resize: vertical; font: 14px/1.4 ui-monospace
 .seen pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, Menlo, monospace; background: var(--g-bg-2); border-radius: 10px; padding: 10px; margin: 8px 0 0; max-height: 180px; overflow: auto; color: var(--ink-2); }
 
 .tag.ok { background: var(--pos-soft); color: var(--pos); }
+
+/* ---------- progress: start, now, lost, goal, and the weight chart (2.6) ---------- */
+.pg-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.pg-stats > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pg-stats span { font-size: 12.5px; color: var(--ink-3); }
+.pg-stats b { font: 700 28px/1.05 var(--display); font-stretch: 82%; }
+.pg-stats b small { font: 600 13px var(--font); color: var(--ink-3); }
+.pg-stats i { font-style: normal; font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pg-bar { margin-top: 14px; }
+.pg-ends { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-3); margin-top: 6px; }
+.pchart-wrap { margin-top: 14px; }
+.pchart { width: 100%; height: auto; display: block; overflow: visible; }
+.pchart .pgrid { stroke: var(--hair); stroke-width: 1; }
+.pchart .pt { fill: var(--ink-3); font: 500 9.5px var(--font); }
+.pchart .pgoal { stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 2 4; }
+.pchart .pexp { fill: none; stroke: var(--blue); stroke-width: 2; stroke-dasharray: 5 4; stroke-linecap: round; }
+.pchart .pact { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.pchart .pdot { fill: var(--bg-2); stroke: var(--accent); stroke-width: 2; }
+.pchart .pdot.last { fill: var(--accent); }
+:root[data-theme="light"] .pchart .pdot { fill: #fff; }
+:root[data-theme="light"] .pchart .pdot.last { fill: var(--accent); }
+.plegend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); }
+.plegend span { display: inline-flex; align-items: center; gap: 6px; }
+.plegend .lk { display: inline-block; width: 18px; height: 0; border-top: 2.4px solid var(--accent); }
+.plegend .lk.exp { border-top: 2px dashed var(--blue); }
+.plegend .lk.goal { border-top: 1.5px dotted var(--ink-3); }
+.pg-read { font-size: 13px; margin: 10px 0 0; line-height: 1.45; }
+.skip-btn { margin-top: 12px; min-height: 46px; font-size: 14.5px; }
+.skip-note { font-size: 12.5px; margin: 6px 4px 0; text-align: center; }

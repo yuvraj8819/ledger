@@ -46,6 +46,10 @@ Each finished day settles into the ledger as entries dated that day at 11:59 PM:
 | A cheat meal, or calories ≥ goal + 500 | **−₹1,000** |
 | Missed steps *and* overate | still one **−₹1,000** |
 
+**Cheat-meal days:** a cheat meal already costs ₹1,000, so that day's steps don't count. There's no +₹500 for them and no fine for missing them, and the Paste/Type steps buttons are hidden for that day. Days settled before 2.6.0 keep their old rules.
+
+**Skip a day:** open any day and tap **Skip this day** when you don't want it tracked (travel, sick). Its steps and food stop counting, any reward or fine for it comes back out of the ledger, and it no longer waits for steps. **Count this day again** undoes it.
+
 Hitting the steps and overeating on the same day gives +₹500 and −₹1,000. All numbers are editable in Health → Goals & money. Rule changes count from today on, and settled days keep the rules they were settled with. Editing a past day's steps or meals re-settles that day. Settling runs on open, on return to the app and at midnight, and never posts a day twice.
 
 **Steps from Apple Watch.** A website can't read Apple Health, so an iPhone Shortcut reads the day's steps and copies `2026-11-10=12034` to the clipboard, and **Paste from Health** reads it in. A daily 11:59 PM automation runs the Shortcut. The full steps are in Health → Connect Apple Watch. A `#steps=2026-11-10=12034` link also works where the link opens the installed app (Android, desktop). On iPhone the home-screen app keeps its own storage apart from Safari, which is why it pastes instead.
@@ -87,6 +91,13 @@ Diet & food → Body → **Plan my weight goal**. It has two modes: **Reach it b
 - **Safety:** it never plans below your resting burn, never asks for more than 1% of body weight a week (0.5% under 18), and holds gain to 0.5 kg a week. If the date asks for more than that, it shows the pace that is safe and the date that reaches your target at that pace.
 - **It follows you:** the plan is worked out from today and from your latest weigh-in, so each weigh-in adjusts the daily number. Ahead of plan gives you a little more, behind gives you a little less.
 - **Daily calorie goal:** switched on by default. Your Today screen and the overeating rule then use the plan's number, and Sundays get their own goal. Turn it off in the plan, or edit the goal by hand in Health → Setup, and the goal goes back to the target from Body & goal.
+
+### Progress and calories in & out
+
+Diet & food → Body starts with two cards.
+
+- **Progress:** your starting weight (tap it to set the weight and date, or use your first weigh-in), where you are now and how much you've lost, with a bar from start to target. Under it is a chart with two curves. The solid one is your real weigh-ins. The dashed one is where you *should* be each day from the calories you actually logged: start weight − (burned − eaten) ÷ 7,700. A day's deficit comes off the next morning. The readout says whether you're ahead of or behind that line.
+- **Calories in & out:** tap a day and type what you ate (leave it blank to use the food log) and the total calories burned that Whoop shows. It shows that day's deficit and the kilos it's worth. The card sums the last 7 finished days into an average deficit, kg a week and a date for your target, plus totals since your start date. Nothing here is a pre-set plan: it only uses the numbers you entered.
 
 The 7,700 figure is the usual rule of thumb, not a law. Water, salt and muscle move the scale around, so look at the trend over a week or two.
 
@@ -186,7 +197,7 @@ tests/index.html      browser test runner
                  method: 'cash'|'upi'|'debit'|'credit', accountId, toAccountId?, kind?: 'account'|'toBank'|'toCash'|'cardBill',
                  sourceId?, categoryId?, personId?, note, offBalance?, hidden?, expectBack?, settles?, recurringId?, health?: { day, kind: 'reward'|'penalty' } }],
   health:     { enabled, startDate, stepGoal, calorieGoal, overMargin, reward, penalty /* paise */, method, accountId,
-                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules? } } }
+                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, eatenKcal?, burn?: { total } } } }
 }
 ```
 

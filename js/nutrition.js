@@ -291,6 +291,59 @@ export function planProgress(plan, weights, today) {
 
 // ---------------------------------------------------------------- weight trend
 /** Average of weigh-ins in the last `days` days (by date string), or null. */
+// ---------------------------------------------------------------- calories in and out
+// Your own numbers, no estimates: what you ate (typed, or the food log) and the total you burned (e.g. Whoop).
+/** Calories eaten on a day for the weight maths: what you typed, else the food log. null if neither. */
+export function eatenOf(day) {
+  const typed = Number(day?.eatenKcal);
+  if (typed > 0) return Math.round(typed);
+  const k = (day?.meals || []).reduce((s, m) => s + (Number(m.kcal) || 0), 0);
+  return k > 0 ? Math.round(k) : null;
+}
+/** Total calories burned on a day (resting included), as you entered it. null if not entered. */
+export const burnedOf = (day) => { const b = Number(day?.burn?.total); return b > 0 ? Math.round(b) : null; };
+/** Burned minus eaten (positive = a deficit), or null unless both are known. */
+export function netOf(day) { const e = eatenOf(day), b = burnedOf(day); return e != null && b != null ? b - e : null; }
+
+/**
+ * Where your weight should be each morning from startDate to `to`, from your logged calories alone:
+ * each day's (burned − eaten) / 7,700 comes off the next morning. A day without both numbers leaves it where it is.
+ * `counted` is how many days have gone into it so far.
+ */
+export function expectedWeights(days, startKg, startDate, to) {
+  const out = [];
+  if (!(startKg > 0) || !startDate || startDate > to) return out;
+  let kg = startKg, counted = 0;
+  for (let d = startDate; d <= to; d = addDays(d, 1)) {
+    out.push({ date: d, kg: Math.round(kg * 100) / 100, counted });
+    if (d < to) { const n = netOf(days?.[d]); if (n != null) { kg -= n / KCAL_PER_KG; counted++; } }
+    if (out.length > 2000) break;
+  }
+  return out;
+}
+
+/** Totals over the days from..to that have both numbers: eaten, burned, the net and what it means in kg. */
+export function energySummary(days, from, to) {
+  let n = 0, eaten = 0, burned = 0;
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const day = days?.[d]; const e = eatenOf(day), b = burnedOf(day);
+    if (e != null && b != null) { n++; eaten += e; burned += b; }
+  }
+  const net = burned - eaten;
+  return {
+    n, eaten, burned, net, kg: Math.round((net / KCAL_PER_KG) * 100) / 100,
+    avgEaten: n ? Math.round(eaten / n) : null, avgBurned: n ? Math.round(burned / n) : null, avgNet: n ? Math.round(net / n) : null,
+    kgPerWeek: n ? Math.round(((net / n) * 7 / KCAL_PER_KG) * 100) / 100 : null,
+  };
+}
+/** At an average daily deficit (avgNet > 0), how many days from `nowKg` down to `goalKg`. null if it never gets there. */
+export function daysToGoal(nowKg, goalKg, avgNet) {
+  const change = nowKg - goalKg;
+  if (!(avgNet) || Math.abs(change) < 0.05) return null;
+  if ((change > 0) !== (avgNet > 0)) return null; // losing needs a deficit, gaining a surplus
+  return Math.ceil(Math.abs(change) * KCAL_PER_KG / Math.abs(avgNet));
+}
+
 export function weightTrend(weights, today, days = 10) {
   const f = addDays(today, -(days - 1));
   const xs = (weights || []).filter((w) => w.date >= f && w.date <= today);

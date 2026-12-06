@@ -206,7 +206,8 @@ test('health: editing a settled day re-settles it; rule changes do not touch set
   s.health.days['2026-11-10'].meals.push(meal(900)); // forgot dinner: now 2,400 = 400 over, under the 500 margin
   eq(H.syncHealth(s, '2026-11-11'), []);
   s.health.days['2026-11-10'].meals.push(meal(200, true));
-  eq(H.syncHealth(s, '2026-11-11').map((c) => c.delta), [-100000]); eq(C.balances(s).total, -50000);
+  // a cheat meal makes it a cheat-meal day: the fine counts and the step reward goes (−₹1,000 − ₹500)
+  eq(H.syncHealth(s, '2026-11-11').map((c) => c.delta), [-150000]); eq(C.balances(s).total, -100000);
   s.health.penalty = 500000; s.health.reward = 0; eq(H.syncHealth(s, '2026-11-11'), [], 'frozen rules');
   s.health.days['2026-11-10'].meals.pop(); H.syncHealth(s, '2026-11-11'); eq(C.balances(s).total, 50000, 'removing the cheat meal refunds');
 });
@@ -659,6 +660,61 @@ test('foods: restaurant soups and cafe extras can be found, with the right diet'
   eq(one('tom yum', 'Tom yum soup (chicken)').diet, 'nonveg'); one('cream of mushroom', 'Cream of mushroom soup'); one('clear soup', 'Clear veg soup'); one('shorba', 'Murg yakhni shorba');
   eq(one('egg drop', 'Egg drop soup').diet, 'egg'); eq(one('tiramisu', 'Tiramisu').diet, 'egg'); one('croissant', 'Croissant (plain)');
   eq(F.FOODS.filter((f) => f.group === 'Restaurant soups').every((f) => f.serving.g >= 15 && f.n.kcal >= 0), true);
+});
+
+// ---- cheat-meal days, skipped days
+{
+  const rules = { stepGoal: 10000, calorieGoal: 2000, overMargin: 500, reward: 50000, penalty: 100000, cheatNoSteps: true };
+  const oldRules = { ...rules, cheatNoSteps: undefined };
+  const cheatDay = { steps: 12000, meals: [{ name: 'Pizza', kcal: 900, cheat: true }] };
+  test('cheat-meal day: the fine counts, steps do not (no reward, no second fine)', () => {
+    const v = H.verdict(cheatDay, rules); eq([v.cheatDay, v.reward, v.penalty, v.net], [true, 0, 100000, -100000]); eq(v.reasons, ['cheat meal']);
+    const lazy = H.verdict({ steps: 2000, meals: cheatDay.meals }, rules); eq([lazy.penalty, lazy.reasons], [100000, ['cheat meal']]);
+    eq(H.rulesOf({ stepGoal: 1, calorieGoal: 1, overMargin: 1, reward: 1, penalty: 1 }).cheatNoSteps, true);
+  });
+  test('cheat-meal day settled under the old rules keeps its reward', () => {
+    const v = H.verdict(cheatDay, oldRules); eq([v.cheatDay, v.reward, v.penalty], [false, 50000, 100000]);
+  });
+  test('cheat-meal day settles without steps; a day with no cheat still waits', () => {
+    eq(H.stepsFinal('2026-12-01', { steps: null, meals: cheatDay.meals }, 10000), true);
+    eq(H.stepsFinal('2026-12-01', { steps: null, meals: cheatDay.meals, rules: oldRules }, 10000), false);
+    eq(H.stepsFinal('2026-12-01', { steps: null, meals: [] }, 10000), false);
+  });
+  test('skipped day: nothing counts, it never waits, and settled money comes back out', () => {
+    const v = H.verdict({ steps: 2000, meals: cheatDay.meals, skip: true }, rules); eq([v.skipped, v.reward, v.penalty, v.reasons], [true, 0, 0, []]);
+    eq(H.stepsFinal('2026-12-01', { steps: null, meals: [], skip: true }, 10000), true);
+    const st = S.defaultState(); const h = st.health;
+    Object.assign(h, { enabled: true, startDate: '2026-12-01', stepGoal: 10000, calorieGoal: 2000, overMargin: 500, reward: 50000, penalty: 100000 });
+    h.days['2026-12-01'] = { steps: 3000, stepsAt: 0, meals: [] }; h.days['2026-12-02'] = { steps: null, meals: [] };
+    H.syncHealth(st, '2026-12-05', () => 'x' + Math.random()); eq(st.entries.filter((e) => e.health).length, 1);
+    eq(H.waitingDays(h, '2026-12-05').includes('2026-12-02'), true);
+    h.days['2026-12-01'].skip = true; h.days['2026-12-02'].skip = true;
+    const ch = H.syncHealth(st, '2026-12-05', () => 'y'); eq(st.entries.filter((e) => e.health).length, 0); eq(ch[0].delta, 100000);
+    eq(H.waitingDays(h, '2026-12-05').includes('2026-12-02'), false);
+  });
+}
+// ---- calories in and out, expected weight
+test('calories in and out: typed beats the food log; net needs both', () => {
+  eq(N.eatenOf({ meals: [{ kcal: 500 }, { kcal: 700 }] }), 1200); eq(N.eatenOf({ meals: [{ kcal: 500 }], eatenKcal: 1900 }), 1900); eq(N.eatenOf({}), null);
+  eq(N.burnedOf({ burn: { total: 2800 } }), 2800); eq(N.burnedOf({}), null);
+  eq(N.netOf({ meals: [{ kcal: 2000 }], burn: { total: 2770 } }), 770); eq(N.netOf({ burn: { total: 2770 } }), null);
+});
+test('expected weight: each day’s deficit comes off the next morning; missing days stay flat', () => {
+  const days = { '2026-12-01': { eatenKcal: 2000, burn: { total: 2770 } }, '2026-12-02': { burn: { total: 2500 } }, '2026-12-03': { eatenKcal: 1730, burn: { total: 2500 } } };
+  const ex = N.expectedWeights(days, 80, '2026-12-01', '2026-12-04');
+  eq(ex.map((p) => p.kg), [80, 79.9, 79.9, 79.8]); eq(ex.at(-1).counted, 2);
+  eq(N.expectedWeights(days, 80, '2026-12-05', '2026-12-04'), []);
+});
+test('energy summary and days to goal from your own numbers', () => {
+  const days = {}; for (let i = 1; i <= 7; i++) days[`2026-12-0${i}`] = { eatenKcal: 2000, burn: { total: 2550 } };
+  const s = N.energySummary(days, '2026-12-01', '2026-12-07');
+  eq([s.n, s.avgNet, s.net, s.kgPerWeek], [7, 550, 3850, 0.5]);
+  eq(N.daysToGoal(80, 77, 550), 42); eq(N.daysToGoal(80, 77, -100), null); eq(N.daysToGoal(70, 73, 300), null); eq(N.daysToGoal(70, 73, -300), 77);
+});
+test('progress chart: both lines, a goal line, a dot per weigh-in', () => {
+  const svg = WC.progressChartSvg({ actual: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-04', kg: 79.4 }, { date: '2026-12-06', kg: 79.6 }], expected: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-06', kg: 79.5 }], targetKg: 74 });
+  eq(svg.includes('class="pact"'), true); eq(svg.includes('class="pexp"'), true); eq(svg.includes('class="pgoal"'), true); eq((svg.match(/<circle/g) || []).length, 3);
+  eq(WC.progressChartSvg({}), '');
 });
 
 const failed = results.filter((r) => !r[1]);

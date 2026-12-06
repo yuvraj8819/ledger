@@ -1107,13 +1107,23 @@ function scheduleMidnight() {
   setTimeout(() => { catchUp(); if (!sheetStack.length) render(); scheduleMidnight(); }, next - n);
 }
 
+/** 'skip' or 'cheat' when a day's steps don't count (a skipped day, or a cheat-meal day under the current rules), else null. */
+function dayLock(d) {
+  const h = state.health, day = h.days[d];
+  if (!day) return null;
+  if (day.skip) return 'skip';
+  return H.verdict(day, day.rules || H.rulesFor(h, d)).cheatDay ? 'cheat' : null;
+}
+const dayLockMsg = (d) => { const l = dayLock(d); return l === 'skip' ? `${fmtDay(d)} is skipped, so its steps don't count` : l === 'cheat' ? `${fmtDay(d)} is a cheat-meal day: −${rs(state.health.penalty)} is already counted, so its steps don't count` : null; };
+
 function applySteps(map, from) {
-  const t = today(); let n = 0, last = null;
+  const t = today(); let n = 0, last = null, held = 0;
   for (const [d, steps] of Object.entries(map)) {
     if (d > t) continue;
+    if (dayLock(d)) { held++; continue; }
     Object.assign(dayRec(d), { steps, stepsAt: Date.now(), stepsFrom: from }); n++; last = d;
   }
-  if (!n) return warn('Those steps are for a day that hasn’t happened yet');
+  if (!n) return warn(held ? 'Those steps are for a cheat-meal or skipped day, so they don’t count' : 'Those steps are for a day that hasn’t happened yet');
   healthCommit(n === 1 ? `${fmtDay(last)}: ${nf0.format(map[last])} steps saved` : `Steps saved for ${n} days`);
 }
 /** A link like …/ledger/#steps=2026-11-10=12034 (from a Shortcut, on Android or in Safari). */
@@ -1130,6 +1140,7 @@ function importStepsFromLink() {
   setTimeout(() => toast(`Steps synced from Apple Health`), 700);
 }
 async function pasteSteps(d) {
+  if (dayLockMsg(d)) return warn(dayLockMsg(d));
   let text = null;
   try { text = await navigator.clipboard.readText(); } catch { text = null; }
   const got = text ? H.parseSteps(text) : {};
@@ -1143,7 +1154,7 @@ function rulesList(h) {
   return `<ul class="rule-list">
     <li><span class="e">👟</span><div>Walk <b>${nf0.format(h.stepGoal)} steps</b> → <b class="plus">+${rs(h.reward)}</b></div></li>
     <li><span class="e">🛋️</span><div>Fall short → <b class="minus">−${rs(h.penalty)}</b></div></li>
-    <li><span class="e">🍕</span><div>A cheat meal, or eating <b>${nf0.format(h.overMargin)}+ kcal</b> over your ${kcal(h.calorieGoal)} goal → <b class="minus">−${rs(h.penalty)}</b></div></li>
+    <li><span class="e">🍕</span><div>A cheat meal, or eating <b>${nf0.format(h.overMargin)}+ kcal</b> over your ${kcal(h.calorieGoal)} goal → <b class="minus">−${rs(h.penalty)}</b><br><span class="faint" style="font-size:13px">On a cheat-meal day, steps don't count.</span></div></li>
     <li><span class="e">🛡️</span><div>Miss steps <i>and</i> overeat? Still just one <b class="minus">−${rs(h.penalty)}</b>.</div></li>
   </ul>`;
 }
@@ -1166,11 +1177,12 @@ function verdictCard(d, day, rules) {
   const amts = (x) => `<div class="amts">${x.reward ? `<span class="plus num">+${rs(x.reward)}</span>` : ''}${x.penalty ? `<span class="minus num">−${rs(x.penalty)}</span>` : ''}${!x.reward && !x.penalty ? '<span class="num">₹0</span>' : ''}</div>`;
   const why = v.reasons.length ? `Lost for ${v.reasons.join(' + ')}.` : '';
   let t1, s1, show = true;
-  if (d < h.startDate) { t1 = 'Before your rules started'; s1 = `Rules count from ${fmtDay(h.startDate)}.`; show = false; }
+  if (day?.skip) { t1 = 'Skipped'; s1 = 'Nothing counts for this day: no reward, no fine.'; show = false; }
+  else if (d < h.startDate) { t1 = 'Before your rules started'; s1 = `Rules count from ${fmtDay(h.startDate)}.`; show = false; }
   else if (d === t) {
     t1 = 'If today ended now';
-    s1 = v.stepsKnown ? `${why} Settles into your ledger after midnight.` : 'Steps not synced yet today. Settles after midnight once they are.';
-    if (!v.stepsKnown) show = false;
+    s1 = v.cheatDay ? 'Cheat-meal day: the fine counts and steps don’t. Settles after midnight.' : v.stepsKnown ? `${why} Settles into your ledger after midnight.` : 'Steps not synced yet today. Settles after midnight once they are.';
+    if (!v.stepsKnown && !v.cheatDay) show = false;
   } else if (!H.stepsFinal(d, day, rules.stepGoal)) {
     t1 = 'Waiting for the final step count'; show = false;
     s1 = day.steps != null ? `Only ${nf0.format(day.steps)} steps were synced, at ${new Date(day.stepsAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}. Sync again or type the day's total to settle it.` : 'Sync from Apple Health or type the steps to settle this day.';
@@ -1207,14 +1219,15 @@ function healthView() {
     <div class="head"><div class="eyebrow">${I.steps} Steps</div><span class="faint" style="font-size:12px">${day.stepsFrom === 'health' ? 'from Apple Health' : day.stepsFrom === 'typed' ? 'typed in' : ''}</span></div>
     <div class="h-big num">${v.stepsKnown ? nf0.format(v.steps) : '—'}<small>/ ${nf0.format(rules.stepGoal)}</small></div>
     <div class="meter ${v.stepsMet ? 'good' : stepPct < .5 && d !== t ? 'over' : ''}" style="margin-top:12px"><i style="width:${(stepPct * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${v.stepsMet ? `Goal hit · <b class="pos">+${rs(rules.reward)}</b>` : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'Not synced yet'}</div>
-    <div class="h-btns"><button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button><button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>
+    <div class="foot">${day.skip ? 'Skipped day: steps and food don’t count.' : v.cheatDay ? `Cheat-meal day: −${rs(rules.penalty)} is already counted, so steps don’t count.` : v.stepsMet ? `Goal hit · <b class="pos">+${rs(rules.reward)}</b>` : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'Not synced yet'}</div>
+    ${day.skip || v.cheatDay ? '' : `<div class="h-btns"><button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button><button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
   </section>
 
   <button class="row" data-act="open-app" data-app="food" data-day="${d}" style="margin-top:12px"><div class="ic">${I.food}</div>
     <div class="mid"><div class="t">${kcal(v.kcal)} eaten${v.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${v.overate ? `Over the ${kcal(limit)} limit · −${rs(rules.penalty)}` : `Limit ${kcal(limit)}`}</div></div><span class="chev">${I.chev}</span></button>
 
   ${verdictCard(d, day, rules)}
+  ${d >= h.startDate ? `<button class="btn ghost skip-btn" data-act="h-skip" data-d="${d}">${day.skip ? 'Count this day again' : 'Skip this day'}</button><p class="faint skip-note">${day.skip ? 'Skipped: steps and food don’t count, and no money moves.' : 'Not tracking this day? Skip it and no reward or fine counts.'}</p>` : ''}
 
   <div class="eyebrow" style="margin:18px 4px 0">This month</div>
   <div class="stats" style="margin-top:8px">
@@ -1234,8 +1247,8 @@ function daysView() {
   const histRow = (x) => {
     const r = h.days[x] || {}; const rr = r.rules || H.rulesFor(h, x); const vv = H.verdict(r, rr);
     const done = H.stepsFinal(x, r, rr.stepGoal);
-    return `<button class="row" data-act="h-day" data-d="${x}"><div class="ic ${done ? (vv.net >= 0 ? 'in' : 'out') : ''}">${done ? (vv.penalty ? '✕' : '✓') : '…'}</div>
-      <div class="mid"><div class="t">${esc(fmtDay(x))}</div><div class="s">${vv.stepsKnown ? nf0.format(vv.steps) : '—'} steps · ${kcal(vv.kcal)}${vv.cheat ? ' · cheat meal' : ''}</div></div>
+    return `<button class="row" data-act="h-day" data-d="${x}"><div class="ic ${r.skip ? '' : done ? (vv.net >= 0 ? 'in' : 'out') : ''}">${r.skip ? '–' : done ? (vv.penalty ? '✕' : '✓') : '…'}</div>
+      <div class="mid"><div class="t">${esc(fmtDay(x))}</div><div class="s">${vv.stepsKnown ? nf0.format(vv.steps) : '—'} steps · ${kcal(vv.kcal)}${vv.cheat ? ' · cheat meal' : ''}${r.skip ? ' · skipped' : ''}</div></div>
       <div class="amt ${done && vv.net > 0 ? 'in' : ''}">${done ? money(vv.net, { sign: true }) : '<span class="tag warn">sync</span>'}</div></button>`;
   };
   return `<div class="section-head" style="margin-top:4px"><h2>Since ${esc(fmtDay(h.startDate))}</h2></div>
@@ -1286,9 +1299,9 @@ function mealsView() {
 
 function bodyView() {
   const h = state.health; const p = h.profile; const tg = TG();
-  if (!p) return `<section class="card hero"><div class="eyebrow">Body & goal</div><p class="muted" style="margin:8px 0 14px;font-size:14.5px">Tell Balance your age, height, weight and goal. It works out your calories, protein, carbs, fat and water, and your calorie target becomes the limit for the overeating rule.</p><button class="btn accent" data-act="h-body">Set it up</button></section>${weightCard()}`;
+  if (!p) return `${progressCard()}${energyCard()}<section class="card hero" style="margin-top:12px"><div class="eyebrow">Body & goal</div><p class="muted" style="margin:8px 0 14px;font-size:14.5px">Tell Balance your age, height, weight and goal. It works out your calories, protein, carbs, fat and water, and your calorie target becomes the limit for the overeating rule.</p><button class="btn accent" data-act="h-body">Set it up</button></section>${weightCard()}`;
   const b = N.bmi(p); const bl = N.bmiLabel(b, p.age);
-  return `${planCard()}
+  return `${progressCard()}${energyCard()}${planCard()}
   <section class="card hero" style="margin-top:12px">
     <div class="kc-row"><div><div class="eyebrow">${h.plan?.apply ? 'Daily target from your body' : 'Daily target'}</div><div class="h-big num">${nf0.format(tg.target)}<small>kcal</small></div></div><div class="eaten"><span class="eyebrow">Maintenance</span><b class="num">${nf0.format(tg.maintenance)}</b></div></div>
     <div class="tg-grid"><div><span>Protein</span><b class="num">${tg.protein} g</b></div><div><span>Carbs</span><b class="num">${tg.carbs} g</b></div><div><span>Fat</span><b class="num">${tg.fat} g</b></div><div><span>Fibre</span><b class="num">${tg.fibre} g</b></div><div><span>Sugar max</span><b class="num">${tg.sugarMax} g</b></div><div><span>Water</span><b class="num">${tg.water} L</b></div></div>
@@ -1348,6 +1361,7 @@ function rulesSheet(first = false) {
 }
 
 function stepsSheet(d, { note = '', value } = {}) {
+  if (dayLockMsg(d)) return warn(dayLockMsg(d));
   const r = state.health.days[d];
   const sh = openSheet(`Steps · ${fmtDay(d)}`, `
     ${note ? `<p class="lead" style="margin-top:0">${esc(note)}</p>` : ''}
@@ -1383,7 +1397,7 @@ function foodSheet(d, meal) {
       <p class="faint" id="fd-left" style="font-size:12.5px;margin:6px 2px 0"></p></div>
     <div class="nf-grid three">${[['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fat']].map(([k, l]) => `<div><label class="eyebrow" for="fd-${k}">${l} <span class="faint">g</span></label><input class="input num" id="fd-${k}" inputmode="decimal" placeholder="—" value="${m[k] ?? ''}" style="margin-top:6px"></div>`).join('')}</div>
     <div class="field"><label class="eyebrow" for="fd-time">Time</label><input class="input num" type="time" id="fd-time" value="${m.time || ''}"></div>
-    <div class="check ${m.cheat ? 'on' : ''}" data-cheat style="margin-top:18px"><span class="box">${m.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day, whatever the calories: −${rs(rules.penalty)} (only once a day).</div></div></div>
+    <div class="check ${m.cheat ? 'on' : ''}" data-cheat style="margin-top:18px"><span class="box">${m.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day, whatever the calories: −${rs(rules.penalty)} (only once a day), and that day's steps don't count.</div></div></div>
     <div class="btn-row">${meal ? `<button class="btn danger" data-fd-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-fd-save>${meal ? 'Save' : 'Add food'}</button></div>`);
   const left = () => {
     const k = Math.round(Number(($('#fd-kcal', sh).value || '0').replace(/,/g, ''))) || 0;
@@ -1460,6 +1474,17 @@ document.addEventListener('click', (ev) => {
     case 'h-day': openHealthDay(d); break;
     case 'h-paste': pasteSteps(d); break;
     case 'h-steps': stepsSheet(d); break;
+    case 'h-skip': {
+      const on = !state.health.days[d]?.skip;
+      ask(on ? `Skip ${fmtDay(d)}?` : `Count ${fmtDay(d)} again?`,
+        on ? 'No steps or food rules count for this day: no reward and no fine. Any money it already settled comes back out of your ledger.' : 'Its steps and food count again, and it settles into your ledger like any other day.',
+        on ? 'Skip day' : 'Count it', on).then((yes) => {
+        if (!yes) return;
+        const rec = dayRec(d); if (on) rec.skip = true; else delete rec.skip;
+        healthCommit(on ? `${fmtDay(d)} skipped` : `${fmtDay(d)} counts again`);
+      });
+      break;
+    }
     case 'h-food': pickFood({ day: d }); break;
     case 'h-meal': { const m = state.health.days[d]?.meals.find((x) => x.id === el.dataset.id); const fd = m?.ref && anyFood(m.ref); if (fd) amountSheet(fd, { day: d, existing: m }); else if (m) foodSheet(d, m); break; }
   }
@@ -1536,13 +1561,149 @@ function waterCard(d) {
 function weightCard() {
   const w = state.health.weights.slice().sort((a, b) => a.date.localeCompare(b.date));
   const last = w.at(-1); const trend = N.weightTrend(w, today());
-  const spark = WC.weightChartSvg(w);
+  const spark = ''; // the chart is in the Progress card now
   return `<section class="card h-card">
     <div class="head"><div class="eyebrow">${I.scale} Weight</div><span class="faint" style="font-size:12px">${w.length} weigh-in${w.length === 1 ? '' : 's'}</span></div>
     ${last ? `<div class="kc-row"><div><div class="h-big num">${last.kg}<small>kg</small></div><div class="faint" style="font-size:12.5px;margin-top:2px">${esc(fmtDay(last.date))}</div></div>${trend != null ? `<div class="eaten"><span class="eyebrow">10-day avg</span><b class="num">${trend}</b></div>` : ''}</div>${spark}` : '<p class="faint" style="font-size:13.5px;margin:8px 0 0">Weigh in first thing in the morning for numbers you can compare.</p>'}
     <div class="h-btns"><input class="input num" id="h-wkg" inputmode="decimal" placeholder="${last ? last.kg : 'kg'}" style="flex:1"><button class="btn accent" data-act="h-weigh" style="flex:0 0 auto;width:auto;padding:12px 22px">Log</button></div>
     ${w.length ? `<button class="link" data-act="h-weights" style="margin-top:10px">See and edit weigh-ins</button>` : ''}
   </section>`;
+}
+
+// ---------------------------------------------------------------- progress: where you started, where you are, where your calories say you should be
+const r2 = (x) => Math.round(x * 100) / 100;
+/** Your starting weight: what you set, else your first weigh-in. */
+function startWeight() {
+  const h = state.health;
+  if (h.startWeight?.kg > 0 && h.startWeight.date) return h.startWeight;
+  const w = h.weights.slice().sort((a, b) => a.date.localeCompare(b.date))[0];
+  return w ? { kg: w.kg, date: w.date, auto: true } : null;
+}
+function startSheet() {
+  const h = state.health, t = today(); const st = startWeight();
+  const sh = openSheet('Starting weight', `
+    <p class="lead" style="margin-top:0">Where you started. Your progress, how much you've lost and the chart all count from here.</p>
+    <div class="opts" style="margin-top:6px">
+      <div class="field"><label class="eyebrow" for="sw-kg">Weight</label><div class="amount-box" style="margin-top:8px"><input id="sw-kg" class="num" inputmode="decimal" value="${st?.kg ?? ''}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">kg</span></div></div>
+      <div class="field"><label class="eyebrow" for="sw-date">On</label><input class="input num" type="date" id="sw-date" value="${st?.date ?? t}" max="${t}" style="margin-top:8px"></div>
+    </div>
+    <div class="btn-row stick">${h.startWeight ? '<button class="btn ghost" data-sw-reset style="flex:0 0 auto;width:auto;padding:0 16px">Use first weigh-in</button>' : ''}<button class="btn accent" data-sw-save>Save</button></div>`);
+  sh.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-sw-reset]')) { delete h.startWeight; closeSheet(); commit('Starting weight is your first weigh-in'); return; }
+    if (!ev.target.closest('[data-sw-save]')) return;
+    const kg = Number(($('#sw-kg', sh).value || '').replace(',', '.')), date = $('#sw-date', sh).value;
+    if (!(kg >= 25 && kg <= 300)) return warn('Enter your starting weight in kg');
+    if (!date || date > t) return warn('Pick a date up to today');
+    h.startWeight = { kg, date };
+    closeSheet(); commit(`Starting weight: ${kg} kg`);
+  });
+}
+
+function progressCard() {
+  const h = state.health, t = today();
+  const st = startWeight();
+  const head = `<div class="head"><div class="eyebrow">${I.scale} Progress</div>${st ? '<button class="link" data-act="h-start">Starting weight</button>' : ''}</div>`;
+  if (!st) return `<section class="card h-card progress-card">${head}
+    <p class="muted" style="margin:10px 0 14px;font-size:14.5px">Set the weight you started at. Balance shows how much you've lost, and a chart of your weight next to where your calories say it should be.</p>
+    <button class="btn accent" data-act="h-start">Set my starting weight</button></section>`;
+  const ws = h.weights.filter((w) => w.date >= st.date).sort((a, b) => a.date.localeCompare(b.date));
+  const now = ws.length ? ws.at(-1).kg : st.kg;
+  const lost = r1(st.kg - now);
+  const goal = h.plan?.targetKg > 0 ? h.plan.targetKg : null;
+  const gaining = goal != null && goal > st.kg;
+  const good = gaining ? lost < 0 : lost > 0;
+  const span = goal != null ? st.kg - goal : 0;
+  const pct = goal != null && Math.abs(span) > 0.05 ? Math.max(0, Math.min(1, (st.kg - now) / span)) : null;
+  const toGo = goal != null ? r1(Math.abs(now - goal)) : null;
+  const actual = [{ date: st.date, kg: st.kg }, ...ws.filter((w) => w.date > st.date)];
+  const exp = N.expectedWeights(h.days, st.kg, st.date, t);
+  const counted = exp.at(-1)?.counted || 0;
+  const expNow = counted ? exp.at(-1).kg : null;
+  const svg = WC.progressChartSvg({ actual, expected: counted ? exp : [], targetKg: goal });
+  const diff = expNow != null ? r1(now - expNow) : null;
+  const read = expNow == null ? 'Add what you eat and burn under Calories in & out, and a dashed line shows where your weight should be from those numbers.'
+    : Math.abs(diff) < 0.3 ? `On track: your calories say ${r1(expNow)} kg, and you weigh ${now} kg.`
+    : diff > 0 ? `You weigh ${diff} kg more than your calories say (${r1(expNow)} kg). Water and salt move the scale day to day, so watch the trend over a week or two.`
+    : `You weigh ${Math.abs(diff)} kg less than your calories say (${r1(expNow)} kg).`;
+  return `<section class="card h-card progress-card">${head}
+    <div class="pg-stats">
+      <div><span>Started</span><b class="num">${st.kg}<small> kg</small></b><i>${esc(fmtDay(st.date))}</i></div>
+      <div><span>Now</span><b class="num">${now}<small> kg</small></b><i>${ws.length ? esc(fmtDay(ws.at(-1).date)) : 'no weigh-in yet'}</i></div>
+      <div><span>${lost >= 0 ? 'Lost' : 'Gained'}</span><b class="num ${good ? 'pos' : ''}">${Math.abs(lost)}<small> kg</small></b><i>${goal != null ? `${toGo} kg to go` : '&nbsp;'}</i></div>
+    </div>
+    ${pct != null ? `<div class="pg-bar"><div class="meter good"><i style="width:${(pct * 100).toFixed(1)}%"></i></div><div class="pg-ends"><span>${st.kg} kg</span><span>${Math.round(pct * 100)}% there</span><span>Goal ${goal} kg</span></div></div>` : ''}
+    ${svg ? `<div class="pchart-wrap">${svg}</div><div class="plegend"><span><i class="lk"></i>Your weight</span>${counted ? '<span><i class="lk exp"></i>From your calories</span>' : ''}${goal != null ? '<span><i class="lk goal"></i>Goal</span>' : ''}</div>` : ''}
+    <p class="faint pg-read">${read}</p>
+  </section>`;
+}
+
+/** Calories in & out: what you ate and the total you burned (e.g. Whoop), day by day, and what they add up to. */
+function energyCard() {
+  const h = state.health, t = today();
+  const wk = N.energySummary(h.days, C.addDays(t, -7), C.addDays(t, -1));
+  const st = startWeight();
+  const since = st ? N.energySummary(h.days, st.date, C.addDays(t, -1)) : null;
+  const goal = h.plan?.targetKg > 0 ? h.plan.targetKg : null;
+  const nowKg = latestWeight();
+  const dGoal = goal != null && wk.n ? N.daysToGoal(nowKg, goal, wk.avgNet) : null;
+  const ds = []; for (let i = 0; i < 7; i++) ds.push(C.addDays(t, -i));
+  const row = (d) => {
+    const day = h.days[d]; const e = N.eatenOf(day), b = N.burnedOf(day); const n = e != null && b != null ? b - e : null;
+    return `<button class="row" data-act="h-energy" data-d="${d}"><div class="mid"><div class="t">${esc(fmtDay(d))}${d === t ? ' <span class="faint" style="font-weight:500">so far</span>' : ''}</div>
+      <div class="s">In ${e != null ? nf0.format(e) : '—'} · Out ${b != null ? nf0.format(b) : '—'}${n != null ? ` · ${n >= 0 ? '−' : '+'}${Math.abs(r2(n / 7700))} kg` : ''}</div></div>
+      <div class="amt ${n > 0 ? 'in' : ''}">${n == null ? '<span class="tag">Add</span>' : `${n > 0 ? '−' : '+'}${nf0.format(Math.abs(n))}`}</div></button>`;
+  };
+  const head = `<div class="head"><div class="eyebrow">${I.bolt} Calories in & out</div><span class="faint" style="font-size:12px">your numbers</span></div>`;
+  const top = wk.n ? `<div class="kc-row" style="margin-top:6px"><div><div class="eyebrow">${wk.avgNet >= 0 ? 'Losing about' : 'Gaining about'}</div><div class="h-big num">${Math.abs(wk.kgPerWeek)}<small>kg a week</small></div></div><div class="eaten"><span class="eyebrow">Avg ${wk.avgNet >= 0 ? 'deficit' : 'surplus'}</span><b class="num">${nf0.format(Math.abs(wk.avgNet))}</b></div></div>
+      <p class="faint pg-read">From your last ${wk.n} day${wk.n === 1 ? '' : 's'}: eating ${nf0.format(wk.avgEaten)} and burning ${nf0.format(wk.avgBurned)} a day.${dGoal ? ` At this rate you reach ${goal} kg in about ${dGoal < 14 ? `${dGoal} days` : `${Math.round(dGoal / 7)} weeks`}, around ${esc(fmtDay(C.addDays(t, dGoal)))}.` : goal != null && Math.abs(nowKg - goal) >= 0.05 ? ` At this rate you won't reach ${goal} kg.` : ''}${since?.n ? ` Since you started: ${since.net >= 0 ? '−' : '+'}${nf0.format(Math.abs(since.net))} kcal, about ${Math.abs(since.kg)} kg.` : ''}</p>`
+    : `<p class="muted" style="margin:10px 0 4px;font-size:14.5px">For each day, add what you ate and the total calories you burned (the number Whoop shows). Balance works out the weight change from your numbers, not from estimates.</p>`;
+  return `<section class="card h-card energy-card">${head}${top}
+    <div class="list" style="margin-top:12px">${ds.map(row).join('')}</div>
+    <button class="link" data-act="h-energy" data-d="${C.addDays(t, -7)}" style="margin-top:12px;font-size:13px">Add an older day</button>
+  </section>`;
+}
+function energySheet(d0) {
+  const h = state.health, t = today(); let d = d0 && d0 <= t ? d0 : t;
+  const body = () => {
+    const day = h.days[d]; const logged = H.caloriesOf(day);
+    return `<div class="field" style="margin-top:0"><label class="eyebrow" for="en-d">Day</label><input class="input num" type="date" id="en-d" value="${d}" max="${t}" style="margin-top:8px"></div>
+    <div class="field"><label class="eyebrow" for="en-in">Calories eaten</label><div class="amount-box" style="margin-top:8px"><input id="en-in" class="num" inputmode="numeric" value="${day?.eatenKcal ?? ''}" placeholder="${logged || '0'}" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">kcal</span></div>
+      <p class="faint" style="font-size:12.5px;margin:6px 2px 0">${logged ? `Your food log says ${nf0.format(logged)} kcal. Leave this empty to use it, or type a different total.` : 'Nothing logged in Diet & food for this day. Type what you ate.'}</p></div>
+    <div class="field"><label class="eyebrow" for="en-out">Calories burned, total</label><div class="amount-box" style="margin-top:8px"><input id="en-out" class="num" inputmode="numeric" value="${day?.burn?.total ?? ''}" placeholder="0" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">kcal</span></div>
+      <p class="faint" style="font-size:12.5px;margin:6px 2px 0">The day's total from Whoop, resting burn included. With an Apple Watch, add Active and Resting Energy together.</p></div>
+    <div id="en-res"></div>
+    <div class="btn-row stick">${day?.eatenKcal || day?.burn?.total ? '<button class="btn danger" data-en-clear style="flex:0 0 auto;width:auto;padding:0 18px">Clear</button>' : ''}<button class="btn accent" data-en-save>Save</button></div>`;
+  };
+  const sh = openSheet('Calories in & out', body());
+  const el = $('.sheet-body', sh);
+  const num = (id) => { const v = ($(id, sh)?.value || '').replace(/,/g, '').trim(); return v === '' ? null : Number(v); };
+  const show = () => {
+    const logged = H.caloriesOf(h.days[d]); const e = num('#en-in') ?? (logged || null), b = num('#en-out');
+    const out = $('#en-res', sh); if (!out) return;
+    if (e == null || b == null || !(b > 0) || !(e >= 0)) { out.innerHTML = ''; return; }
+    const n = b - e;
+    out.innerHTML = `<div class="plan-out"><div class="eyebrow">${n >= 0 ? 'Deficit' : 'Surplus'}</div><div class="h-big num">${nf0.format(Math.abs(n))}<small>kcal</small></div><div class="plan-sun">About <b class="num">${Math.abs(r2(n / 7700))} kg</b> ${n >= 0 ? 'lost' : 'gained'} on this day</div></div>`;
+  };
+  show();
+  sh.addEventListener('input', (ev) => { if (ev.target.id !== 'en-d') show(); });
+  sh.addEventListener('change', (ev) => { if (ev.target.id === 'en-d' && ev.target.value) { d = ev.target.value > t ? t : ev.target.value; const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; show(); } });
+  sh.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-en-clear]')) {
+      const rec = h.days[d]; if (rec) { delete rec.eatenKcal; if (rec.burn) delete rec.burn.total; }
+      closeSheet(); syncPlanGoal(); commit(`${fmtDay(d)} cleared`); return;
+    }
+    if (!ev.target.closest('[data-en-save]')) return;
+    const e = num('#en-in'), b = num('#en-out');
+    if (e != null && !(e >= 0 && e <= 15000)) return warn('Calories eaten should be 0 to 15,000');
+    if (b != null && !(b >= 500 && b <= 15000)) return warn('Calories burned should be 500 to 15,000');
+    if (e == null && b == null) return warn('Enter calories eaten, burned, or both');
+    const rec = dayRec(d);
+    if (e != null && e > 0) rec.eatenKcal = Math.round(e); else delete rec.eatenKcal;
+    if (b != null) rec.burn = { ...(rec.burn || {}), total: Math.round(b) };
+    closeSheet(); syncPlanGoal();
+    const n = N.netOf(rec);
+    commit(n != null ? `${fmtDay(d)}: ${n >= 0 ? '−' : '+'}${nf0.format(Math.abs(n))} kcal, about ${Math.abs(r2(n / 7700))} kg` : `${fmtDay(d)} saved`);
+  });
 }
 
 // ---------------------------------------------------------------- edit past weigh-ins
@@ -1694,16 +1855,13 @@ function planCard() {
   const eta = pl.mode === 'eta';
   const end = eta ? (r?.ok && r.date ? r.date : null) : pl.targetDate;
   const pr = N.planProgress({ ...pl, targetDate: end || C.addDays(pl.startDate, 365) }, h.weights, today());
-  const goalMove = pl.startKg - pl.targetKg;
-  const done = Math.max(0, goalMove >= 0 ? pr.moved : -pr.moved);
-  const say = eta ? '' : pr.status === 'on' ? 'On track' : pr.status === 'ahead' ? `${Math.abs(pr.off)} kg ahead of plan` : `${Math.abs(pr.off)} kg behind. Today's number already makes up for it`;
+  const say = eta ? '' : pr.status === 'on' ? 'On track with this plan' : pr.status === 'ahead' ? `${Math.abs(pr.off)} kg ahead of this plan` : `${Math.abs(pr.off)} kg behind this plan. Today's number already makes up for it`;
   const when = eta ? (end ? `around ${esc(fmtDay(end))}` : '') : `by ${esc(fmtDay(pl.targetDate))}`;
   const result = !r ? '' : !r.ok && r.why === 'date' ? '<p class="faint" style="margin:14px 2px 0">Your target date has passed. Tap Edit to set a new one.</p>'
     : eta ? etaResultHtml(r, { targetKg: pl.targetKg }) : planResultHtml(r, { targetKg: pl.targetKg, targetDate: pl.targetDate });
   return `<section class="card h-card plan-card">${head(true)}
-    <div class="plan-line"><b class="num">${latestWeight()} kg</b><span class="faint">to ${pl.targetKg} kg ${when}</span></div>
-    <div class="meter ${pr.status === 'behind' && !eta ? 'low' : 'good'}" style="margin-top:10px"><i style="width:${(pr.pct * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${r?.ok && r.dir === 'hold' ? 'Holding your weight.' : `${r1(done)} of ${r1(Math.abs(goalMove))} kg done${say ? ` · ${say}` : ''}`}</div>
+    <div class="plan-line"><span class="faint">To ${pl.targetKg} kg ${when}</span></div>
+    ${say && !(r?.ok && r.dir === 'hold') ? `<div class="foot">${say}</div>` : ''}
     ${result}
     ${pl.apply ? `<p class="faint" style="font-size:12.5px;margin:10px 0 0">Your daily calorie goal follows this plan${h.planSunday ? ', with its own goal on Sundays' : ''}.</p>` : `<p class="faint" style="font-size:12.5px;margin:10px 0 0">Your daily calorie goal is not linked to this plan.</p>`}
   </section>`;
@@ -1938,7 +2096,7 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
         <div class="amount-box" style="margin-top:10px"><input id="am-s" class="num" inputmode="decimal" value="${a.servings}" style="font-size:22px"><span class="faint" style="font-size:14px;padding-right:6px">× ${esc(food.serving?.label || 'serving')}</span></div></div>`}
     <div id="am-prev">${preview()}</div>
     ${mode === 'log' ? `<div class="field"><label class="eyebrow" for="am-t">Time</label><input class="input num" type="time" id="am-t" value="${a.time}"></div>
-      <div class="check ${a.cheat ? 'on' : ''}" data-am-cheat style="margin-top:16px"><span class="box">${a.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day whatever the calories: −${rs(state.health.penalty)}, once a day at most.</div></div></div>` : ''}
+      <div class="check ${a.cheat ? 'on' : ''}" data-am-cheat style="margin-top:16px"><span class="box">${a.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day whatever the calories: −${rs(state.health.penalty)}, once a day at most, and that day's steps don't count.</div></div></div>` : ''}
     <div class="btn-row">${existing ? `<button class="btn danger" data-am-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-am-ok>${existing ? 'Save' : mode === 'build' ? 'Add to meal' : 'Add food'}</button></div>`;
   const sh = openSheet(existing ? 'Edit food' : 'How much?', body());
   const el = $('.sheet-body', sh);
@@ -2161,6 +2319,8 @@ document.addEventListener('click', (ev) => {
       S.save(state); render(); break;
     }
     case 'h-weights': weightsSheet(); break;
+    case 'h-start': startSheet(); break;
+    case 'h-energy': energySheet(el.dataset.d || today()); break;
     case 'h-weigh': {
       const kg = Number(($('#h-wkg')?.value || '').replace(',', '.'));
       if (!(kg >= 25 && kg <= 300)) { warn('Enter your weight in kg'); break; }
