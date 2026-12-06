@@ -717,6 +717,34 @@ test('progress chart: both lines, a goal line, a dot per weigh-in', () => {
   eq(WC.progressChartSvg({}), '');
 });
 
+test('forecast: a day with food but no burn uses your usual burn; skipped days and days without food don\'t count', () => {
+  eq(N.netWith({ eatenKcal: 2000 }, 2500), 500);
+  eq(N.netWith({ eatenKcal: 2000, burn: { total: 2800 } }, 2500), 800);
+  eq(N.netWith({ eatenKcal: 2000, skip: true }, 2500), null);
+  eq(N.netWith({ burn: { total: 2800 } }, 2500), null);
+  eq(N.netWith({ eatenKcal: 2000 }, null), null);
+  const days = { '2026-12-05': { eatenKcal: 2000 }, '2026-12-04': { eatenKcal: 1800, burn: { total: 2700 } }, '2026-12-03': { meals: [] }, '2026-12-06': { eatenKcal: 900 } };
+  const pace = N.recentPace(days, '2026-12-06', 2500);
+  eq([pace.n, pace.avgEaten, pace.avgNet], [2, 1900, 700]); // today is left out: it isn't over
+  eq(N.recentPace({}, '2026-12-06', 2500), null);
+  const ex = N.expectedWeights(days, 80, '2026-12-04', '2026-12-06', 2500);
+  eq(ex.map((p) => p.kg), [80, 79.88, 79.82]); eq(ex.at(-1).counted, 2);
+});
+test('forecast: a straight line to the goal, or as far as it goes', () => {
+  const a = N.projectLine('2026-12-01', 80, 770, 79, 365);
+  eq([a.days, a.reaches, a.pts[1].date, a.pts[1].kg], [10, true, '2026-12-11', 79]);
+  const b = N.projectLine('2026-12-01', 80, -770, 79, 30);
+  eq([b.days, b.reaches, b.pts[1].date, b.pts[1].kg], [null, false, '2026-12-31', 83]);
+  const c = N.projectLine('2026-12-01', 80, 770, 70, 20); // gets there in 100 days, the chart only runs 20
+  eq([c.days, c.reaches, c.pts[1].date, c.pts[1].kg], [100, false, '2026-12-21', 78]);
+});
+test('forecast chart: plan, your line, your pace, today and the goal', () => {
+  const svg = WC.forecastChartSvg({ plan: [{ date: '2026-12-01', kg: 80 }, { date: '2027-01-30', kg: 76 }], logged: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-03', kg: 79.8 }, { date: '2026-12-06', kg: 79.5 }], actual: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-06', kg: 79.4 }], projection: [{ date: '2026-12-06', kg: 79.4 }, { date: '2027-02-20', kg: 76 }], targetKg: 76, today: '2026-12-06' });
+  for (const c of ['fplan', 'fproj', 'pact', 'ptoday', 'pgoal']) eq(svg.includes(`class="${c}"`), true, c);
+  eq((svg.match(/<circle/g) || []).length, 4); // two weigh-ins and the two end points
+  eq(WC.forecastChartSvg({}), '');
+});
+
 const failed = results.filter((r) => !r[1]);
 document.getElementById('sum').innerHTML = failed.length ? `<span class="bad">${failed.length} of ${results.length} failed</span>` : `<span class="ok">All ${results.length} tests passed</span>`;
 document.getElementById('out').innerHTML = results.map(([n, ok, m]) => `<div class="${ok ? 'ok' : 'bad'}">${ok ? '✓' : '✗'} ${n}${m ? ' — ' + m : ''}</div>`).join('');

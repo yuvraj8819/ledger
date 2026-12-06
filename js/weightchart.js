@@ -55,6 +55,39 @@ export function weightChartSvg(weights, { max = 14 } = {}) {
  * The progress chart: your weigh-ins (solid, with dots) and the weight your logged calories say you should be
  * (dashed), on one date axis, with your goal as a faint line. actual and expected are [{date, kg}] sorted by date.
  */
+/**
+ * The goal forecast: the app's plan (eat your target every day) against your own line (weight from your logged calories),
+ * your weigh-ins, and where your recent pace takes you. Each series is [{ date, kg }]. `today` draws a marker.
+ */
+export function forecastChartSvg({ plan = [], logged = [], actual = [], projection = [], targetKg = null, today = null, w = 320, h = 170 } = {}) {
+  const all = [...plan, ...logged, ...actual, ...projection];
+  if (!all.length) return '';
+  const day = (s) => Math.round(parseDate(s).getTime() / 86400000);
+  const xs = all.map((p) => day(p.date)); if (today) xs.push(day(today));
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const kgs = all.map((p) => p.kg); if (targetKg > 0) kgs.push(targetKg);
+  let lo = Math.min(...kgs), hi = Math.max(...kgs);
+  if (hi - lo < 1) { const m = (hi + lo) / 2; lo = m - 0.5; hi = m + 0.5; }
+  const span = hi - lo; lo -= span * 0.08; hi += span * 0.08;
+  const left = 30, right = 8, top = 14, bottom = 22, ph = h - top - bottom;
+  const X = (d) => (x1 === x0 ? left + (w - left - right) / 2 : left + ((day(d) - x0) / (x1 - x0)) * (w - left - right));
+  const Y = (kg) => top + (1 - (kg - lo) / (hi - lo)) * ph;
+  const fmt = (k) => (Math.round(k * 10) / 10).toString();
+  const ticks = [hi - span * 0.08, (hi + lo) / 2, lo + span * 0.08];
+  const grid = ticks.map((k) => `<line class="pgrid" x1="${left}" x2="${w - right}" y1="${f2(Y(k))}" y2="${f2(Y(k))}"/><text class="pt" x="${left - 4}" y="${f2(Y(k) + 3.5)}" text-anchor="end">${fmt(k)}</text>`).join('');
+  const goal = targetKg > 0 ? `<line class="pgoal" x1="${left}" x2="${w - right}" y1="${f2(Y(targetKg))}" y2="${f2(Y(targetKg))}"/>` : '';
+  const line = (pts, cls) => (pts.length > 1 ? `<path class="${cls}" d="${monotonePath(pts.map((p) => ({ x: X(p.date), y: Y(p.kg) })))}"/>` : '');
+  const endDot = (pts, cls) => (pts.length > 1 ? `<circle class="fend ${cls}" cx="${f2(X(pts.at(-1).date))}" cy="${f2(Y(pts.at(-1).kg))}" r="3.6"/>` : '');
+  const tx = today ? X(today) : null;
+  const tmark = tx != null ? `<line class="ptoday" x1="${f2(tx)}" x2="${f2(tx)}" y1="${top - 4}" y2="${h - bottom}"/><text class="pt" x="${f2(tx)}" y="${top - 6}" text-anchor="middle">Today</text>` : '';
+  const dots = actual.map((p, i) => `<circle class="pdot w${i === actual.length - 1 ? ' last' : ''}" cx="${f2(X(p.date))}" cy="${f2(Y(p.kg))}" r="${i === actual.length - 1 ? 4 : 2.8}"><title>${p.kg} kg, ${p.date}</title></circle>`).join('');
+  const first = all.reduce((a, p) => (p.date < a ? p.date : a), all[0].date);
+  const last = [...all.map((p) => p.date), today].filter(Boolean).reduce((a, d) => (d > a ? d : a), first);
+  const lab = (s) => parseDate(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const xl = `<text class="pt" x="${left}" y="${h - 6}">${lab(first)}</text>${last !== first ? `<text class="pt" x="${w - right}" y="${h - 6}" text-anchor="end">${lab(last)}</text>` : ''}`;
+  return `<svg class="pchart fchart" viewBox="0 0 ${w} ${h}" role="img" aria-label="The app's plan for your weight against your own logged line">${grid}${goal}${tmark}${line(plan, 'fplan')}${line(projection, 'fproj')}${line(logged, 'pact')}${dots}${endDot(plan, 'plan')}${endDot(projection, 'you')}${xl}</svg>`;
+}
+
 export function progressChartSvg({ actual = [], expected = [], targetKg = null, w = 320, h = 150 } = {}) {
   const all = [...actual, ...expected];
   if (!all.length) return '';

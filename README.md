@@ -92,6 +92,15 @@ Diet & food → Body → **Plan my weight goal**. It has two modes: **Reach it b
 - **It follows you:** the plan is worked out from today and from your latest weigh-in, so each weigh-in adjusts the daily number. Ahead of plan gives you a little more, behind gives you a little less.
 - **Daily calorie goal:** switched on by default. Your Today screen and the overeating rule then use the plan's number, and Sundays get their own goal. Turn it off in the plan, or edit the goal by hand in Health → Setup, and the goal goes back to the target from Body & goal.
 
+### Goal forecast (Diet & food → Today)
+
+Under the food card on Today:
+
+- **Daily target, goal weight, you burn:** tap the target or the goal weight to change them. The sheet shows the date you'd reach your goal while you type. A target you set here is also the overeating limit; if a weight plan was setting it, the plan stops setting it. "You burn" is your Whoop average over the last 7 days, else your weight plan's estimate, else the Body & goal estimate.
+- **App plan vs You:** the app plan is where you'd be eating your target every day since your starting weight. "You" is your real pace: the average of your last 7 finished days with food logged (burn from Whoop where you entered it, otherwise your usual burn). Each shows the date it reaches your goal and kg a week.
+- **Chart:** the app plan (blue dashed) against your line from the calories you logged (solid), your weigh-ins (dots), your pace from today onwards (dotted) and the goal line.
+- **Add eaten / Add burned:** a quick calorie entry for today, and today's Whoop total.
+
 ### Progress and calories in & out
 
 Diet & food → Body starts with two cards.
@@ -197,7 +206,8 @@ tests/index.html      browser test runner
                  method: 'cash'|'upi'|'debit'|'credit', accountId, toAccountId?, kind?: 'account'|'toBank'|'toCash'|'cardBill',
                  sourceId?, categoryId?, personId?, note, offBalance?, hidden?, expectBack?, settles?, recurringId?, health?: { day, kind: 'reward'|'penalty' } }],
   health:     { enabled, startDate, stepGoal, calorieGoal, overMargin, reward, penalty /* paise */, method, accountId,
-                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, eatenKcal?, burn?: { total } } } }
+                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, eatenKcal?, burn?: { total } },
+                goalKg?, startWeight?: { kg, date } } }
 }
 ```
 

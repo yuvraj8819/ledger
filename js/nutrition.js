@@ -310,13 +310,13 @@ export function netOf(day) { const e = eatenOf(day), b = burnedOf(day); return e
  * each day's (burned − eaten) / 7,700 comes off the next morning. A day without both numbers leaves it where it is.
  * `counted` is how many days have gone into it so far.
  */
-export function expectedWeights(days, startKg, startDate, to) {
+export function expectedWeights(days, startKg, startDate, to, usualBurn = null) {
   const out = [];
   if (!(startKg > 0) || !startDate || startDate > to) return out;
   let kg = startKg, counted = 0;
   for (let d = startDate; d <= to; d = addDays(d, 1)) {
     out.push({ date: d, kg: Math.round(kg * 100) / 100, counted });
-    if (d < to) { const n = netOf(days?.[d]); if (n != null) { kg -= n / KCAL_PER_KG; counted++; } }
+    if (d < to) { const n = usualBurn > 0 ? netWith(days?.[d], usualBurn) : netOf(days?.[d]); if (n != null) { kg -= n / KCAL_PER_KG; counted++; } }
     if (out.length > 2000) break;
   }
   return out;
@@ -342,6 +342,31 @@ export function daysToGoal(nowKg, goalKg, avgNet) {
   if (!(avgNet) || Math.abs(change) < 0.05) return null;
   if ((change > 0) !== (avgNet > 0)) return null; // losing needs a deficit, gaining a surplus
   return Math.ceil(Math.abs(change) * KCAL_PER_KG / Math.abs(avgNet));
+}
+
+/** Burned minus eaten for a day. A day with food but no burn entered uses `usualBurn` (your usual total). null without food. */
+export function netWith(day, usualBurn) {
+  if (day?.skip) return null;
+  const e = eatenOf(day); if (e == null) return null;
+  const b = burnedOf(day) ?? (usualBurn > 0 ? Math.round(usualBurn) : null);
+  return b != null ? b - e : null;
+}
+/** Your last `n` finished days with food logged: average eaten and average deficit (burn from Whoop where you entered it, else usualBurn). */
+export function recentPace(days, today, usualBurn, n = 7) {
+  let k = 0, eaten = 0, net = 0;
+  for (let i = 1; i <= n; i++) { const day = days?.[addDays(today, -i)]; const x = netWith(day, usualBurn); if (x == null) continue; k++; eaten += eatenOf(day); net += x; }
+  return k ? { n: k, avgEaten: Math.round(eaten / k), avgNet: Math.round(net / k), kgPerWeek: Math.round((net / k) * 7 / KCAL_PER_KG * 100) / 100 } : null;
+}
+/**
+ * A straight weight line from (date, kg) moving dailyNet/7,700 kg a day (deficit = down) until it reaches goalKg,
+ * or for `maxDays` if it doesn't get there sooner. Returns { pts: [start, end], days (to the goal, or null), reaches }.
+ */
+export function projectLine(date, kg, dailyNet, goalKg, maxDays = 365) {
+  const d = daysToGoal(kg, goalKg, dailyNet);
+  const reaches = d != null && d <= maxDays;
+  const len = Math.max(0, reaches ? d : maxDays);
+  const end = reaches ? goalKg : Math.round((kg - ((dailyNet || 0) * len) / KCAL_PER_KG) * 100) / 100;
+  return { pts: [{ date, kg }, { date: addDays(date, len), kg: end }], days: d, reaches };
 }
 
 export function weightTrend(weights, today, days = 10) {

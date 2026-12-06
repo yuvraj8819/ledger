@@ -1282,6 +1282,7 @@ function foodView() {
   return `${dayNav(d, C.addDays(t, -90))}
   ${!h.profile ? `<section class="card install" style="margin-bottom:12px"><div class="ic-lock">${I.scale}</div><div><div class="t">Set your body & goal</div><div class="s">Get your calorie, protein, carbs and fat targets.</div></div><button class="btn sm accent" data-act="h-body" style="margin-left:auto">Set</button></section>` : ''}
   ${foodCard(d, day, rules, v, limit, kcalPct, meals)}
+  ${d === t ? forecastCard() : ''}
   ${waterCard(d)}`;
 }
 
@@ -1609,7 +1610,7 @@ function progressCard() {
   const ws = h.weights.filter((w) => w.date >= st.date).sort((a, b) => a.date.localeCompare(b.date));
   const now = ws.length ? ws.at(-1).kg : st.kg;
   const lost = r1(st.kg - now);
-  const goal = h.plan?.targetKg > 0 ? h.plan.targetKg : null;
+  const goal = goalKg();
   const gaining = goal != null && goal > st.kg;
   const good = gaining ? lost < 0 : lost > 0;
   const span = goal != null ? st.kg - goal : 0;
@@ -1643,7 +1644,7 @@ function energyCard() {
   const wk = N.energySummary(h.days, C.addDays(t, -7), C.addDays(t, -1));
   const st = startWeight();
   const since = st ? N.energySummary(h.days, st.date, C.addDays(t, -1)) : null;
-  const goal = h.plan?.targetKg > 0 ? h.plan.targetKg : null;
+  const goal = goalKg();
   const nowKg = latestWeight();
   const dGoal = goal != null && wk.n ? N.daysToGoal(nowKg, goal, wk.avgNet) : null;
   const ds = []; for (let i = 0; i < 7; i++) ds.push(C.addDays(t, -i));
@@ -1703,6 +1704,119 @@ function energySheet(d0) {
     closeSheet(); syncPlanGoal();
     const n = N.netOf(rec);
     commit(n != null ? `${fmtDay(d)}: ${n >= 0 ? '−' : '+'}${nf0.format(Math.abs(n))} kcal, about ${Math.abs(r2(n / 7700))} kg` : `${fmtDay(d)} saved`);
+  });
+}
+
+// ---------------------------------------------------------------- goal forecast on Today: your target, your goal weight, when you get there
+/** The weight you're aiming for: the weight plan's target, else the one set on Today. */
+const goalKg = () => { const h = state.health; return h.plan?.targetKg > 0 ? h.plan.targetKg : h.goalKg > 0 ? h.goalKg : null; };
+/** What you burn on a usual day: your Whoop average, else the weight plan's burn, else the Body & goal estimate. */
+function usualBurn() {
+  const h = state.health; const a = N.recentTotalBurn(h.days, today());
+  if (a) return { kcal: a.kcal, src: `your Whoop average over ${a.n} day${a.n === 1 ? '' : 's'}`, own: true };
+  const r = planNow(); if (r?.ok && r.burn) return { kcal: Math.round(r.burn), src: 'an estimate from your weight plan' };
+  const tg = TG(); if (tg?.maintenance) return { kcal: Math.round(tg.maintenance), src: 'an estimate from your body & goal' };
+  return null;
+}
+const nowWeight = () => { const h = state.health; return h.weights.length ? latestWeight() : startWeight()?.kg || h.profile?.weightKg || null; };
+const daySpan = (a, b) => Math.round((C.parseDate(b) - C.parseDate(a)) / 864e5);
+const inTime = (days) => (days < 14 ? `${days} day${days === 1 ? '' : 's'}` : `${Math.round(days / 7)} weeks`);
+const shortDate = (d) => C.parseDate(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) });
+const perWeek = (net) => { const k = Math.abs(Math.round((net * 7 / 7700) * 100) / 100); return net > 0 ? `−${k} kg a week` : net < 0 ? `+${k} kg a week` : 'no change'; };
+
+function forecastCard() {
+  const h = state.health, t = today();
+  const target = h.calorieGoal, goal = goalKg(), st = startWeight(), B = usualBurn(), nowKg = nowWeight();
+  const head = `<div class="head"><div class="eyebrow">${I.scale} Goal forecast</div><button class="link" data-act="h-goal">Change</button></div>`;
+  const cells = `<div class="fc-top">
+    <button class="fc-cell" data-act="h-goal"><span>Daily target</span><b class="num">${nf0.format(target)}<small> kcal</small></b></button>
+    <button class="fc-cell" data-act="h-goal"><span>Goal weight</span><b class="num">${goal != null ? `${goal}<small> kg</small>` : '<em>Set</em>'}</b></button>
+    <button class="fc-cell" data-act="h-energy" data-d="${t}"><span>You burn</span><b class="num">${B ? `${nf0.format(B.kcal)}<small> kcal</small>` : '<em>Add</em>'}</b></button></div>`;
+  const btns = `<div class="h-btns"><button class="btn ghost" data-act="h-food-quick" data-d="${t}">${I.plus} Add eaten</button><button class="btn ghost" data-act="h-energy" data-d="${t}">${I.bolt} Add burned</button></div>`;
+  const wrap = (inner) => `<section class="card h-card forecast-card">${head}${cells}${inner}${btns}</section>`;
+  if (goal == null || !nowKg) return wrap(`<p class="muted pg-read">Set your goal weight${nowKg ? '' : ' and your weight now'}. Balance shows when you'll get there at your target, and a chart of the app's plan against your own logged line.</p>`);
+  if (!B) return wrap('<p class="muted pg-read">Add the total calories you burn (the number Whoop shows) to see when you reach your goal.</p>');
+  if (Math.abs(nowKg - goal) < 0.05) return wrap(`<p class="muted pg-read">You're at ${goal} kg. Eat about what you burn, ${nf0.format(B.kcal)} kcal, to stay there.</p>`);
+
+  const planNet = B.kcal - target;
+  const sDate = st?.date && st.date <= t ? st.date : t, sKg = st?.kg ?? nowKg;
+  const pace = N.recentPace(h.days, t, B.kcal);
+  // where each line meets the goal decides how far the chart runs (a month ahead at least, a year at most)
+  const planFull = N.projectLine(sDate, sKg, planNet, goal, daySpan(sDate, C.addDays(t, 365)));
+  const youFull = pace ? N.projectLine(t, nowKg, pace.avgNet, goal, 365) : null;
+  const horizon = [C.addDays(t, 30), planFull.reaches && planFull.pts[1].date, youFull?.reaches && youFull.pts[1].date].filter(Boolean).reduce((a, b) => (b > a ? b : a));
+  const plan = N.projectLine(sDate, sKg, planNet, goal, daySpan(sDate, horizon));
+  const you = pace ? N.projectLine(t, nowKg, pace.avgNet, goal, daySpan(t, horizon)) : null;
+  const logged = N.expectedWeights(h.days, sKg, sDate, t, B.kcal);
+  const counted = logged.at(-1)?.counted || 0;
+  const actual = h.weights.filter((w) => w.date >= sDate).sort((a, b) => a.date.localeCompare(b.date));
+  if (st && !actual.some((w) => w.date === st.date)) actual.unshift({ date: st.date, kg: st.kg });
+  const svg = WC.forecastChartSvg({ plan: plan.pts, logged: counted ? logged : [], actual, projection: you ? you.pts : [], targetKg: goal, today: t });
+
+  const planDate = planFull.days != null ? C.addDays(sDate, planFull.days) : null;
+  const nowDays = N.daysToGoal(nowKg, goal, planNet);
+  const youDate = youFull?.days != null ? C.addDays(t, youFull.days) : null;
+  const tile = (cls, label, sub, main, foot) => `<div class="fc-tile ${cls}"><span class="fc-l"><i class="lk ${cls === 'plan' ? 'plan' : ''}"></i>${label}</span><span class="fc-s">${sub}</span><b>${main}</b><span class="fc-s">${foot}</span></div>`;
+  const tiles = `<div class="fc-tiles">
+    ${tile('plan', 'App plan', `${nf0.format(target)} a day since ${esc(shortDate(sDate))}`, planDate ? esc(shortDate(planDate)) : 'Won’t get there', perWeek(planNet))}
+    ${tile('you', 'You', pace ? `Eating ${nf0.format(pace.avgEaten)}, last ${pace.n} day${pace.n === 1 ? '' : 's'}` : 'No food logged lately', youDate ? esc(shortDate(youDate)) : pace ? 'Won’t get there' : '—', pace ? perWeek(pace.avgNet) : 'Log food to see')}
+  </div>`;
+  const planToday = Math.round(plan.pts[0].kg * 10 - (planNet * daySpan(sDate, t) / 7700) * 10) / 10;
+  const clampPlan = planFull.reaches && planDate <= t ? goal : planToday;
+  const lines = [];
+  if (planDate && youDate) { const gap = daySpan(planDate, youDate); lines.push(Math.abs(gap) <= 3 ? 'At your pace you land right on the plan’s date.' : gap > 0 ? `At your pace you get there ${inTime(gap)} after the plan.` : `At your pace you get there ${inTime(-gap)} before the plan.`); }
+  if (sDate < t) lines.push(`The plan has you at ${clampPlan} kg today${h.weights.length ? `; you weigh ${nowKg} kg` : ''}.`);
+  if (nowDays != null) lines.push(`From today, eating ${nf0.format(target)} a day gets you to ${goal} kg in about ${inTime(nowDays)}, around ${esc(fmtDay(C.addDays(t, nowDays)))}.`);
+  else lines.push(`At ${nf0.format(target)} a day you won't reach ${goal} kg: it's ${planNet > 0 ? 'under' : 'over'} what you burn.`);
+  return wrap(`${tiles}
+    ${svg ? `<div class="pchart-wrap">${svg}</div><div class="plegend"><span><i class="lk plan"></i>App plan</span>${counted ? '<span><i class="lk"></i>You, from your calories</span>' : ''}${you ? '<span><i class="lk proj"></i>Your pace</span>' : ''}${actual.length ? '<span><i class="lk dot"></i>Weigh-ins</span>' : ''}<span><i class="lk goal"></i>Goal</span></div>` : ''}
+    <p class="faint pg-read">${lines.join(' ')}</p>
+    <p class="faint fc-src">You burn ${nf0.format(B.kcal)} a day: ${B.src}. Days without a burn number use it. A kilo is taken as 7,700 kcal.</p>`);
+}
+
+/** Change the daily calorie target and the goal weight, with a live forecast. */
+function goalSheet() {
+  const h = state.health, t = today(); const B = usualBurn(); const knowNow = !!nowWeight();
+  const box = (id, label, value, unit, hint, mode = 'numeric') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box" style="margin-top:8px"><input id="${id}" class="num" inputmode="${mode}" value="${value ?? ''}" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">${unit}</span></div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
+  const sh = openSheet('Target & goal', `<div style="margin-top:-14px"></div>
+    ${box('gs-kcal', 'Daily calorie target', h.calorieGoal, 'kcal', h.plan?.apply ? 'Your weight plan sets this now. Changing it here unlinks the plan.' : `Also the limit for the overeating rule (+${nf0.format(h.overMargin)} kcal).`)}
+    ${box('gs-kg', 'Goal weight', goalKg(), 'kg', '', 'decimal')}
+    ${knowNow ? '' : box('gs-now', 'Your weight now', '', 'kg', 'Saved as your starting weight for today.', 'decimal')}
+    <div id="gs-res"></div>
+    <div class="btn-row stick"><button class="btn accent" data-gs-save>Save</button></div>`);
+  const num = (id) => { const v = ($(id, sh)?.value || '').replace(/,/g, '').replace(/(\d)\.(?=.*\.)/g, '$1').trim(); return v === '' ? null : Number(v); };
+  const show = () => {
+    const out = $('#gs-res', sh); if (!out) return;
+    const k = num('#gs-kcal'), g = num('#gs-kg'), now = knowNow ? nowWeight() : num('#gs-now');
+    if (!B) { out.innerHTML = '<p class="faint" style="margin:14px 2px 0;font-size:13px">Add the calories you burn (Calories burned) to see a date.</p>'; return; }
+    if (!(k >= 800) || !(g > 0) || !(now > 0)) { out.innerHTML = ''; return; }
+    const net = B.kcal - k, d = N.daysToGoal(now, g, net);
+    out.innerHTML = `<div class="plan-out">${d != null ? `<div class="eyebrow">You'd reach ${g} kg in about</div><div class="h-big num">${d < 14 ? d : Math.round(d / 7)}<small>${d < 14 ? (d === 1 ? 'day' : 'days') : 'weeks'}</small></div><div class="plan-sun">Around <b>${esc(fmtDay(C.addDays(t, d)))}</b> · ${perWeek(net)}</div>`
+      : Math.abs(now - g) < 0.05 ? `<div class="plan-sun">You're already at ${g} kg.</div>` : `<div class="eyebrow">At ${nf0.format(k)} kcal</div><div class="plan-sun">You won't reach ${g} kg: you'd ${net > 0 ? 'lose' : net < 0 ? 'gain' : 'stay the same'}${net ? ` (${perWeek(net)})` : ''}.</div>`}
+      <p class="faint plan-how">You burn ${nf0.format(B.kcal)} a day (${B.src}), so ${nf0.format(k)} is a ${net >= 0 ? 'deficit' : 'surplus'} of ${nf0.format(Math.abs(net))}.</p>
+      ${TG() && k < TG().bmr ? `<div class="notes"><div class="note warn"><b>Below your resting burn</b><span>${nf0.format(TG().bmr)} kcal is what your body uses at rest. Going under it for long isn't safe.</span></div></div>` : ''}</div>`;
+  };
+  show();
+  sh.addEventListener('input', show);
+  sh.addEventListener('click', (ev) => {
+    if (!ev.target.closest('[data-gs-save]')) return;
+    const k = num('#gs-kcal'), g = num('#gs-kg'), now = knowNow ? null : num('#gs-now');
+    if (!(k >= 800 && k <= 6000)) return warn('Daily target should be 800 to 6,000 kcal');
+    if (g != null && !(g >= 25 && g <= 300)) return warn('Goal weight should be 25 to 300 kg');
+    if (h.plan && g == null) return warn('Enter your goal weight');
+    if (now != null && !(now >= 25 && now <= 300)) return warn('Your weight should be 25 to 300 kg');
+    const kChanged = Math.round(k) !== h.calorieGoal;
+    let unlinked = false;
+    if (kChanged) {
+      if (h.plan?.apply) { h.plan.apply = false; unlinked = true; }
+      h.planSunday = null; h.calorieGoal = Math.round(k); h.autoGoal = TG() ? h.calorieGoal === TG().target : false;
+      if (h.days[t]) delete h.days[t].rules; // today isn't settled yet, so it follows the new target
+    }
+    if (h.plan) h.plan.targetKg = g; else if (g != null) h.goalKg = g; else delete h.goalKg;
+    if (now != null) h.startWeight = { kg: now, date: t };
+    if (!kChanged) syncPlanGoal();
+    closeSheet();
+    healthCommit(unlinked ? `Target ${kcal(h.calorieGoal)}. The weight plan no longer sets it` : `Target ${kcal(h.calorieGoal)}${g != null ? ` · goal ${g} kg` : ''}`);
   });
 }
 
@@ -2321,6 +2435,8 @@ document.addEventListener('click', (ev) => {
     case 'h-weights': weightsSheet(); break;
     case 'h-start': startSheet(); break;
     case 'h-energy': energySheet(el.dataset.d || today()); break;
+    case 'h-goal': goalSheet(); break;
+    case 'h-food-quick': foodSheet(el.dataset.d || today()); break;
     case 'h-weigh': {
       const kg = Number(($('#h-wkg')?.value || '').replace(',', '.'));
       if (!(kg >= 25 && kg <= 300)) { warn('Enter your weight in kg'); break; }
