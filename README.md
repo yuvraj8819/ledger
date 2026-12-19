@@ -152,6 +152,14 @@ Motion is off when the phone has "reduce motion" turned on. Switching tabs only 
 - **Hide amounts:** the eye button blurs every number on screen, including totals, counts, dates and numbers inside sentences, in sheets, search results and messages. The digits you're typing and the passcode/calculator keys stay readable.
 - **Updates:** the installed app checks for a new version whenever it comes back to the front, and reloads into it. It waits if you're in the middle of filling in a sheet, then shows "Updated to version …". The running version is at the bottom of Settings.
 
+### Training (the fourth app)
+
+- **Your week** (Plan tab): Monday chest & triceps, Tuesday back & biceps, Wednesday legs, Thursday chest & triceps (different exercises from Monday), Friday back & biceps (different from Tuesday), Saturday shoulders & arms, Sunday rest. Tap a day to change its muscles and exercises, reorder them, or fill in suggestions. **Reset to my split** brings the default back.
+- **Today**: the day's plan, then **Start workout**. Every exercise lists its sets: weight × reps for weights, reps (+ extra kg) for bodyweight, seconds for holds, and minutes / km / kcal for cardio and yoga. Last time's numbers are filled in ready to beat; tick each set when it's done. A summary shows sets, kg lifted, time and calories (estimates: MET × body weight × time) and any new personal best (estimated 1-rep max).
+- **Present / Absent** for every day. Logging sets counts as present. Training days you didn't mark count as absent, but only from the day you first opened Training. **Injury days** (set in Health, Diet & food or here) mean no training: no workout, and not counted as absent.
+- **History**: this week at a glance, this month's present / absent / injury, past workouts, and a progress chart for any exercise.
+- **235 exercises** (`js/exercises.js`): chest, back, shoulders, arms, legs, core, Olympic lifts, functional training, cardio, sports, yoga and mobility. Add your own from the picker. Logic is in `js/training.js` (pure, tested).
+
 ## Run it
 
 Any static file server works. The bundled one turns caching off so edits show up on reload:
@@ -184,6 +192,8 @@ js/foods_amul.js      63 Amul products: milk, dairy, cheese, paneer, butter, ghe
 js/foods_official.js  numbers from a company's own published nutrition information, which override the estimates
 js/foods_menus.js     Haldiram's, Faasos, chaap and casual veg, oils, and the bigger chain menus (rows list diet only when the name doesn't say)
 js/scan.js            camera barcode scanning, Open Food Facts lookup, label OCR
+js/training.js        training plan, workouts, attendance, personal records (pure, tested)
+js/exercises.js       exercise library and the default weekly split
 js/health.js          steps + food rules: verdicts, settling into entries, step parsing (pure, tested)
 js/store.js           saved data shape, localStorage, snapshots, backups, PIN hashing, demo data
 js/app.js             screens, sheets, events

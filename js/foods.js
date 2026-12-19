@@ -422,9 +422,14 @@ const OVERRIDES = { 'Samyang Buldak noodles': 'nonveg', 'Keema Do Pyaza': 'nonve
 /** Does a food pass the diet filter? Foods with no diet set (some scanned ones) always show. */
 export const dietOk = (food, diets) => !diets || !food.diet || diets.includes(food.diet);
 
+// Drinks are measured in ml. A drink word in the name isn't enough on its own: Dairy Milk, milk cake, milk powder,
+// soup sticks and soup noodles are solids, so those words keep grams.
+const LIQUID = /\b(milk|lassi|chaas|kool|juice|soup|shake|coconut water|lemonade|jaljeera|panna|thandai|chai|coffee|shorba|mojito|mocktail|cooler|latte|iced tea|cold brew|hot chocolate)\b/i;
+const SOLID = /\b(dairy milk|silk|barfi|burfi|bikis|biscuits?|cake|powder|noodles?|croutons?|sticks?|peda|halwa|bar|chocolate bar|candy|toffee|fried|flakes|bread|rusk|cookies?|kalakand|rabri|chhena|mawa|khoa|paneer|cheese|cereal|oats)\b/i;
+const unitOf = (brand, name) => (brand === 'Drinks' || brand === 'Starbucks' || (LIQUID.test(name) && !SOLID.test(name)) ? 'ml' : 'g');
 const mk = (group, brand, [name, label, g, kcal, p, c, f, fib, sug, na, aliases = '', diet], extra = {}) => ({
   id: `db:${slug(brand + ' ' + name + (extra.size || ''))}`, name: extra.name || name, brand: GENERIC.includes(brand) ? '' : brand,
-  group, brandGroup: brand, aliases, serving: { label: extra.label || label, g: extra.g || g }, unit: brand === 'Drinks' || brand === 'Starbucks' || /\b(milk|lassi|chaas|kool|juice|soup|shake|coconut water|lemonade|jaljeera|panna|thandai|chai|coffee|shorba|mojito|mocktail|cooler|latte|iced tea|cold brew|hot chocolate)\b/i.test(name) ? 'ml' : 'g',
+  group, brandGroup: brand, aliases, serving: { label: extra.label || label, g: extra.g || g }, unit: unitOf(brand, name),
   n: { kcal, p, c, f, fib, sug, na }, source: 'db', diet: dietOf(name, brand, diet || OVERRIDES[name]),
   ...official(brand, extra.name || name, extra),
 });

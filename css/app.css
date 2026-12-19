@@ -734,3 +734,45 @@ textarea.input { min-height: 88px; resize: vertical; font: 14px/1.4 ui-monospace
 .adv-in .faint { font-size: 12px; min-width: 12px; }
 .day-opts { margin-top: 12px; }
 .day-opts .btn.on { border-color: var(--warn); color: var(--warn); }
+
+/* ---------- v2.9 Training: the fourth app ---------- */
+.c-train { --tint: var(--blue); } .c-train .app-ic { color: #fff; }
+body[data-app="train"] { --accent: var(--blue); --accent-ink: #fff; }
+.t-head .t-big { font: 750 28px/1.15 var(--display); margin-top: 6px; letter-spacing: -.02em; }
+.t-head.inj { border-color: color-mix(in srgb, var(--amber) 40%, var(--g-brd)); }
+.t-att { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+.t-att .dchip { flex: 1 1 auto; }
+.dchip.on.pos { background: var(--green); border-color: var(--green); color: #03170e; }
+.dchip.on.neg { background: var(--red); border-color: var(--red); color: #fff; }
+.t-sum { margin-top: 12px; } .t-sum .tg-grid { margin-top: 0; }
+.t-pr { margin: 10px 0 0; font-weight: 650; font-size: 14px; }
+.t-ex { margin-top: 12px; padding: 14px 14px 10px; }
+.t-ex.done { border-color: color-mix(in srgb, var(--green) 35%, var(--g-brd)); }
+.t-ex-head { display: flex; align-items: flex-start; gap: 10px; }
+.t-ex-head .mid { flex: 1; min-width: 0; } .t-ex-head .t { font-weight: 700; font-size: 16px; } .t-ex-head .s { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+.t-ex-head .x { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--ink-3); }
+.t-ex-head .x svg { width: 15px; height: 15px; }
+.t-sets { display: grid; gap: 6px; margin-top: 10px; }
+.t-set { display: grid; grid-template-columns: 22px repeat(var(--c, 2), minmax(0, 1fr)) 40px 28px; gap: 6px; align-items: center; }
+.t-set .n { font-size: 12px; color: var(--ink-3); text-align: center; font-variant-numeric: tabular-nums; }
+.t-in { position: relative; display: block; }
+.t-in input { width: 100%; min-width: 0; height: 40px; border-radius: 11px; border: 1px solid var(--g-brd); background: var(--g-bg); color: var(--ink); font-size: 16px; padding: 0 30px 0 10px; }
+.t-in span { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--ink-3); pointer-events: none; }
+.t-set.done .t-in input { border-color: color-mix(in srgb, var(--green) 45%, var(--g-brd)); }
+.t-tick { width: 40px; height: 40px; border-radius: 11px; border: 1px solid var(--g-brd); background: var(--g-bg); display: grid; place-items: center; color: var(--ink-3); }
+.t-tick svg { width: 18px; height: 18px; } .t-tick.on { background: var(--green); border-color: var(--green); color: #03170e; }
+.t-del { width: 28px; height: 28px; display: grid; place-items: center; color: var(--ink-3); } .t-del svg { width: 13px; height: 13px; }
+.t-ex-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 10px; font-size: 12.5px; }
+.t-cardio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.t-cardio .t-in span { font-size: 10px; }
+.t-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.t-pill { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0; border-radius: 14px; border: 1px solid var(--g-brd); background: var(--g-bg); color: var(--ink-2); font-size: 12px; }
+.t-pill b { font-weight: 700; } .t-pill i { font-style: normal; font-size: 15px; min-height: 18px; }
+.t-pill.present { background: color-mix(in srgb, var(--green) 22%, transparent); color: var(--ink); }
+.t-pill.absent, .t-pill.unmarked { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--ink); }
+.t-pill.injury { background: color-mix(in srgb, var(--amber) 20%, transparent); }
+.t-pill.now { outline: 2px solid var(--blue); outline-offset: 1px; }
+.t-st { font-weight: 800; } .t-st.present { color: var(--green); } .t-st.absent, .t-st.unmarked { color: var(--red); }
+.t-dayic { font-size: 12px; font-weight: 750; }
+.row.today { border-color: color-mix(in srgb, var(--blue) 45%, var(--g-brd)); }
+.c-train .app-big { font-size: 28px; white-space: normal; overflow: visible; line-height: 1.1; }

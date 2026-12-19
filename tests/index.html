@@ -17,6 +17,8 @@
 import * as C from '../js/calc.js';
 import * as S from '../js/store.js';
 import * as H from '../js/health.js';
+import * as T from '../js/training.js';
+import * as EX from '../js/exercises.js';
 import * as N from '../js/nutrition.js';
 import * as F from '../js/foods.js';
 import * as WC from '../js/weightchart.js';
@@ -278,7 +280,7 @@ test('food search finds Indian dishes and chain menus', () => {
   eq(F.searchFoods('', [], { brandGroup: 'Taco Bell' }).length >= 15, true);
 });
 test('food database is sane: energy roughly matches macros', () => {
-  const bad = F.FOODS.filter((f) => { if (/beer/i.test(f.name)) return false; const e = 4 * f.n.p + 4 * f.n.c + 9 * f.n.f; return f.n.kcal > 40 && Math.abs(e - f.n.kcal) / f.n.kcal > 0.3; });
+  const bad = F.FOODS.filter((f) => { if (/beer|wine|whisky|vodka|\brum\b|\bgin\b|breezer/i.test(f.name)) return false; const e = 4 * f.n.p + 4 * f.n.c + 9 * f.n.f; return f.n.kcal > 40 && Math.abs(e - f.n.kcal) / f.n.kcal > 0.3; });
   if (bad.length) throw new Error(bad.slice(0, 5).map((f) => `${f.name} ${f.n.kcal} vs ${Math.round(4 * f.n.p + 4 * f.n.c + 9 * f.n.f)}`).join('; '));
   const ids = new Set(F.FOODS.map((f) => f.id)); eq(ids.size, F.FOODS.length, 'unique ids');
 });
@@ -369,7 +371,7 @@ test('foods: every id is unique and every row is sensible', () => {
     if (ids.has(f.id)) throw new Error('duplicate id ' + f.id); ids.add(f.id);
     const n = f.n; if (!(n.kcal >= 0) || !(f.serving.g > 0)) throw new Error('bad row ' + f.name);
     const kc = 4 * n.p + 4 * n.c + 9 * n.f;
-    if (kc >= 60 && Math.abs(kc - n.kcal) / kc > 0.35 && !/beer|cola|coke|sprite|thums|maaza|frooti|juice|sting|bull|monster|wine|whisky/i.test(f.name)) throw new Error(`${f.name}: ${n.kcal} kcal but macros say ${Math.round(kc)}`);
+    if (kc >= 60 && Math.abs(kc - n.kcal) / kc > 0.35 && !/beer|cola|coke|sprite|thums|maaza|frooti|juice|sting|bull|monster|wine|whisky|vodka|\brum\b|\bgin\b|breezer/i.test(f.name)) throw new Error(`${f.name}: ${n.kcal} kcal but macros say ${Math.round(kc)}`);
   }
   eq(F.FOODS.length >= 1000, true);
 });
@@ -762,6 +764,55 @@ test('forecast chart: plan, your line, your pace, today and the goal', () => {
   for (const c of ['fplan', 'fproj', 'pact', 'ptoday', 'pgoal']) eq(svg.includes(`class="${c}"`), true, c);
   eq((svg.match(/<circle/g) || []).length, 4); // two weigh-ins and the two end points
   eq(WC.forecastChartSvg({}), '');
+});
+
+// ---------- training (2.9) ----------
+test('training: the default week is the split asked for, Sunday rest, every planned exercise exists', () => {
+  const t = T.defaultTraining();
+  const week = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20'].map((d) => T.focusLabel(T.planFor(t, d)));
+  eq(week, ['Chest & Triceps', 'Back & Biceps', 'Legs', 'Chest & Triceps', 'Back & Biceps', 'Shoulders & Arms', 'Rest day']);
+  eq(Object.values(t.plan).flatMap((p) => p.exercises).every((id) => !!EX.exerciseById(id)), true);
+  eq(new Set(EX.EXERCISES.map((e) => e.id)).size, EX.EXERCISES.length, 'unique exercise ids');
+  eq(EX.EXERCISES.length >= 200, true);
+  for (const ty of ['weights', 'bodyweight', 'cardio', 'functional', 'mobility', 'timed']) if (!EX.EXERCISES.some((e) => e.type === ty)) throw new Error('no ' + ty);
+});
+test('training: sets, volume, best 1RM, last time carried forward, personal records', () => {
+  const t = T.defaultTraining();
+  t.sessions['2026-12-14'] = T.newSession(t, '2026-12-14');
+  const it = t.sessions['2026-12-14'].items[0]; it.sets = [{ kg: 60, reps: 8, done: true }, { kg: 60, reps: 8, done: true }, { kg: 62.5, reps: 6, done: false }];
+  const st = T.itemStats(it, EX.exerciseById(it.ex)); eq([st.sets, st.volume, st.best], [2, 960, 76]);
+  const next = T.newSession(t, '2026-12-21'); eq(next.items[0].sets.map((s) => [s.kg, s.reps, s.done]), [[60, 8, false], [60, 8, false]]);
+  next.items[0].sets = [{ kg: 65, reps: 8, done: true }]; t.sessions['2026-12-21'] = next;
+  eq(T.personalRecords(t, '2026-12-21').map((p) => p.top), [{ kg: 65, reps: 8 }]);
+  eq(T.e1rm(100, 1), 100); eq(T.e1rm(0, 10), 0);
+});
+test('training: present, absent, injury (no training), rest; attendance you set wins', () => {
+  const t = T.defaultTraining(), now = '2026-12-19';
+  eq(T.dayStatus(t, { injury: true }, '2026-12-15', now), 'injury');
+  eq(T.dayStatus(t, {}, '2026-12-15', now), 'unmarked'); eq(T.dayStatus(t, {}, '2026-12-20', now), 'rest'); eq(T.dayStatus(t, {}, '2026-12-21', now), 'planned');
+  t.attendance['2026-12-15'] = 'absent'; eq(T.dayStatus(t, {}, '2026-12-15', now), 'absent');
+  t.sessions['2026-12-16'] = { items: [{ ex: 'ex:back-squat', sets: [{ kg: 80, reps: 5, done: true }] }] }; eq(T.dayStatus(t, {}, '2026-12-16', now), 'present');
+  eq(T.dayStatus(t, { injury: true }, '2026-12-16', now), 'injury', 'injury beats a logged workout');
+  const sum = T.attendanceSummary(t, { '2026-12-17': { injury: true } }, '2026-12-14', '2026-12-20', now);
+  eq([sum.present, sum.absent, sum.injury, sum.rest, sum.unmarked, sum.planned], [1, 1, 1, 1, 2, 1], 'today still open');
+});
+test('training: cardio and holds give minutes and calories; search finds exercises', () => {
+  const t = T.defaultTraining();
+  const ses = { items: [{ ex: 'ex:treadmill-run', sets: [], min: 30, km: 5, done: true }, { ex: 'ex:plank', sets: [{ sec: 60, done: true }, { sec: 45, done: true }] }] };
+  const st = T.sessionStats(t, ses, 70); eq(st.minutes, 34); eq(st.kcal > 300 && st.kcal < 360, true);
+  eq(EX.searchExercises('lat pulldown')[0].name, 'Lat Pulldown'); eq(EX.searchExercises('', { muscles: ['cardio'] }).length >= 25, true);
+  eq(EX.searchExercises('squats').some((e) => e.name === 'Back Squat'), true);
+});
+test('old saved data gets an empty training section with the default week', () => {
+  const st = S.parseBackup(JSON.stringify({ state: { accounts: [{ id: 'a', name: 'A' }], entries: [] } }));
+  eq(T.focusLabel(st.training.plan[1]), 'Chest & Triceps'); eq(st.training.sessions, {}); eq(st.training.attendance, {});
+});
+
+test('training: days before you started using Training are not counted as absent', () => {
+  const t = T.defaultTraining(); t.since = '2026-12-17';
+  eq(T.dayStatus(t, {}, '2026-12-15', '2026-12-19'), 'before'); eq(T.dayStatus(t, {}, '2026-12-18', '2026-12-19'), 'unmarked');
+  t.attendance['2026-12-15'] = 'absent'; eq(T.dayStatus(t, {}, '2026-12-15', '2026-12-19'), 'absent', 'a mark you set still counts');
+  const sm = T.attendanceSummary(t, {}, '2026-12-14', '2026-12-19', '2026-12-19'); eq([sm.before, sm.absent, sm.unmarked, sm.planned], [2, 1, 2, 1]);
 });
 
 const failed = results.filter((r) => !r[1]);

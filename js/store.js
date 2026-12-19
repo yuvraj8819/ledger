@@ -1,10 +1,11 @@
 // State, persistence, snapshots. Everything lives in this browser's localStorage.
 import { isoDate, toPaise, pad, addDays } from './calc.js';
 import { defaultHealth } from './health.js';
+import { defaultTraining } from './training.js';
 
 const KEY = 'ledger.v1';
 const SNAP_KEY = 'ledger.snapshots';
-export const VERSION = '2.8.1';
+export const VERSION = '2.9.0';
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
@@ -31,6 +32,7 @@ export function defaultState() {
     recurring: [],
     entries: [],
     health: defaultHealth(),
+    training: defaultTraining(),
   };
 }
 
@@ -41,6 +43,7 @@ function migrate(s) {
     settings: { ...d.settings, ...(s.settings || {}) },
     entries: Array.isArray(s.entries) ? s.entries : [],
     health: { ...d.health, ...(s.health || {}), days: (s.health && s.health.days) || {} },
+    training: { ...d.training, ...(s.training || {}), plan: s.training?.plan || d.training.plan, sessions: s.training?.sessions || {}, attendance: s.training?.attendance || {}, custom: s.training?.custom || [], since: s.training?.since ?? null },
   };
 }
 
