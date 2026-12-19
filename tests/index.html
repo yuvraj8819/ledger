@@ -691,6 +691,21 @@ test('foods: restaurant soups and cafe extras can be found, with the right diet'
     h.days['2026-12-01'].skip = true; h.days['2026-12-02'].skip = true;
     const ch = H.syncHealth(st, '2026-12-05', () => 'y'); eq(st.entries.filter((e) => e.health).length, 0); eq(ch[0].delta, 100000);
     eq(H.waitingDays(h, '2026-12-05').includes('2026-12-02'), false);
+  });  test('injury day: goal 500 lower, steps never count, no money in or out, never waits', () => {
+    const r = { ...rules, injuryCut: 500 };
+    const v = H.verdict({ steps: 12000, meals: [{ kcal: 1700 }], injury: true }, r);
+    eq([v.injured, v.goal, v.reward, v.penalty, v.reasons], [true, 1500, 0, 0, []]);
+    const big = H.verdict({ steps: 1000, meals: [{ kcal: 2600, cheat: true }], injury: true }, r); eq([big.overate, big.penalty], [true, 0]);
+    eq(H.goalOf({ injury: true }, rules), 1500); // rules frozen before 2.8 have no injuryCut: 500 is the default
+    eq(H.goalOf({}, r), 2000); eq(H.goalOf({ injury: true }, { ...r, injuryCut: 300 }), 1700);
+    eq(H.stepsFinal('2026-12-01', { steps: null, meals: [], injury: true }, 10000), true);
+    eq(H.rulesOf({ stepGoal: 1, calorieGoal: 1, overMargin: 1, reward: 1, penalty: 1 }).injuryCut, 500);
+    const st = S.defaultState(); const h = st.health;
+    Object.assign(h, { enabled: true, startDate: '2026-12-01' });
+    h.days['2026-12-01'] = { steps: 15000, stepsAt: 0, meals: [] };
+    H.syncHealth(st, '2026-12-05', () => 'x' + Math.random()); eq(st.entries.filter((e) => e.health).length, 1);
+    h.days['2026-12-01'].injury = true; H.syncHealth(st, '2026-12-05', () => 'y'); eq(st.entries.filter((e) => e.health).length, 0);
+    eq(H.healthSummary(st, '2026-12-01', '2026-12-05').good, 0);
   });
 }
 // ---- calories in and out, expected weight

@@ -19,6 +19,7 @@ export function defaultHealth() {
     stepGoal: 10000,
     calorieGoal: 2000,       // kcal per day
     overMargin: 500,         // overeating = calories ≥ goal + this
+    injuryCut: 500,          // an injury day's calorie goal is this much lower
     reward: 50000,           // paise
     penalty: 100000,         // paise
     method: 'upi',           // 'upi' moves the bank balance, 'cash' moves cash in hand
@@ -38,7 +39,7 @@ export function defaultHealth() {
 
 // cheatNoSteps: from 2.6, a cheat-meal day is fined and settles without steps (steps can't earn the reward).
 // Days settled before keep the rules frozen onto them, which don't have it, so past money doesn't change.
-export const rulesOf = (h) => ({ stepGoal: h.stepGoal, calorieGoal: h.calorieGoal, overMargin: h.overMargin, reward: h.reward, penalty: h.penalty, cheatNoSteps: true });
+export const rulesOf = (h) => ({ stepGoal: h.stepGoal, calorieGoal: h.calorieGoal, overMargin: h.overMargin, reward: h.reward, penalty: h.penalty, cheatNoSteps: true, injuryCut: h.injuryCut ?? 500 });
 export const isSunday = (date) => parseDate(date).getDay() === 0;
 /** The rules for one date. A weight plan can give Sundays their own calorie goal; everything else is the same every day. */
 export function rulesFor(h, date) {
@@ -46,6 +47,8 @@ export function rulesFor(h, date) {
   if (date && h.planSunday && h.plan?.apply && isSunday(date)) r.calorieGoal = h.planSunday;
   return r;
 }
+/** The day's calorie goal: an injury day's is lower (500 kcal by default), since you move less. */
+export const goalOf = (day, rules) => (day?.injury ? Math.max(0, rules.calorieGoal - (rules.injuryCut ?? 500)) : rules.calorieGoal);
 export const caloriesOf = (day) => (day?.meals || []).reduce((s, m) => s + (Number(m.kcal) || 0), 0);
 
 /** What a day earns or costs under the given rules. Works for unfinished days too (a preview). */
@@ -55,21 +58,24 @@ export function verdict(day, rules) {
   const cheat = (day?.meals || []).some((m) => m.cheat);
   const stepsKnown = steps != null;
   const stepsMet = stepsKnown && steps >= rules.stepGoal;
-  const over = rules.calorieGoal > 0 ? kcal - rules.calorieGoal : 0;
-  const overByCalories = rules.calorieGoal > 0 && over >= rules.overMargin;
+  const goal = goalOf(day, rules);
+  const over = goal > 0 ? kcal - goal : 0;
+  const overByCalories = goal > 0 && over >= rules.overMargin;
   const overate = cheat || overByCalories;
   const skipped = !!day?.skip;              // you took this day out: nothing counts
+  const injured = !!day?.injury && !skipped; // injury day: no money in or out, and a lower calorie goal
+  const noMoney = skipped || injured;
   const cheatDay = cheat && !!rules.cheatNoSteps; // the fine is already counted, so steps don't count either way
-  const stepsCount = stepsKnown && !cheatDay && !skipped;
+  const stepsCount = stepsKnown && !cheatDay && !noMoney;
   const reward = stepsCount && stepsMet ? rules.reward : 0;
-  const penalty = skipped ? 0 : (stepsCount && !stepsMet) || overate ? rules.penalty : 0;
+  const penalty = noMoney ? 0 : (stepsCount && !stepsMet) || overate ? rules.penalty : 0;
   const reasons = [];
-  if (!skipped) {
+  if (!noMoney) {
     if (stepsCount && !stepsMet) reasons.push('missed steps');
     if (cheat) reasons.push('cheat meal');
     if (overByCalories) reasons.push(`${over} kcal over`);
   }
-  return { steps, stepsKnown, stepsMet, kcal, cheat, cheatDay, skipped, over, overByCalories, overate, reward, penalty, net: reward - penalty, reasons };
+  return { steps, stepsKnown, stepsMet, kcal, goal, cheat, cheatDay, skipped, injured, over, overByCalories, overate, reward, penalty, net: reward - penalty, reasons };
 }
 
 /**
@@ -78,7 +84,7 @@ export function verdict(day, rules) {
  * or later. Otherwise the day waits for a later sync instead of being fined on half a day.
  */
 export function stepsFinal(date, day, stepGoal) {
-  if (day?.skip) return true; // a skipped day needs nothing
+  if (day?.skip || day?.injury) return true; // a skipped or injury day needs no steps
   // a cheat-meal day settles with its fine without waiting for steps (under the rules that say so)
   if ((day?.meals || []).some((m) => m.cheat) && (!day.rules || day.rules.cheatNoSteps)) return true;
   if (day?.steps == null) return false;
@@ -188,7 +194,7 @@ export function healthSummary(state, from, to) {
     if (e.health.kind === 'reward') earned += e.amount; else lost += e.amount;
   }
   for (const [d, day] of Object.entries(state.health?.days || {})) {
-    if (d < from || d > to || !day.rules || day.skip) continue;
+    if (d < from || d > to || !day.rules || day.skip || day.injury) continue;
     const v = verdict(day, day.rules); if (v.penalty) bad++; else good++;
   }
   return { earned, lost, net: earned - lost, good, bad };

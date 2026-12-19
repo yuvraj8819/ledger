@@ -48,6 +48,8 @@ Each finished day settles into the ledger as entries dated that day at 11:59 PM:
 
 **Cheat-meal days:** a cheat meal already costs ₹1,000, so that day's steps don't count. There's no +₹500 for them and no fine for missing them, and the Paste/Type steps buttons are hidden for that day. Days settled before 2.6.0 keep their old rules.
 
+**Injury day:** tap **🩹 Injured** on a day in Health (or tick **Injured today** on the Diet & food card). Steps don't count and no money moves in or out that day; any reward or fine it settled comes back out of the ledger. Its calorie goal is 500 kcal lower, since you move less. Skip takes a day out completely instead.
+
 **Skip a day:** open any day and tap **Skip this day** when you don't want it tracked (travel, sick). Its steps and food stop counting, any reward or fine for it comes back out of the ledger, and it no longer waits for steps. **Count this day again** undoes it.
 
 Hitting the steps and overeating on the same day gives +₹500 and −₹1,000. All numbers are editable in Health → Goals & money. Rule changes count from today on, and settled days keep the rules they were settled with. Editing a past day's steps or meals re-settles that day. Settling runs on open, on return to the app and at midnight, and never posts a day twice.
@@ -76,6 +78,7 @@ A day with no step count waits. So does a count taken before 11:30 PM that's und
   - **Pasta and grains:** dry (raw) pasta by type per 80 g serving, including whole wheat (atta), maida, semolina, multigrain, egg, chickpea, lentil and gluten-free pasta, plus noodles, vermicelli, boiled pasta, and raw flours, rice, poha, oats and dals per 100 g.
   - **Chains:** the Indian menus of Subway, Domino's, Pizza Hut, Taco Bell, California Burrito, McDonald's, KFC, Burger King and Starbucks.
   These are estimates for typical Indian portions. Home cooking varies with oil and quantity, and chains change recipes. A test checks that every row's calories agree with its protein, carbs and fat. For anything in a packet, scan the barcode or read the label for exact numbers.
+- **Advanced (saved meals):** when you log a meal you built, tick **Advanced: change ingredients** to change how much of each ingredient went in this time (− / + or type it). The calories and macros follow, the saved meal stays as it was, and editing the logged meal later brings the changed amounts back.
 - **Log by servings or grams**, with protein, carbs, fat, fibre, sugar and sodium. **Meals**: build a dish from ingredients once and log it in one tap. **Quick add** takes calories alone. There's also **water** and **weight** with a 10-day average.
 - **Scan a barcode** with the camera, a photo or the typed number. The lookup goes to [Open Food Facts](https://world.openfoodfacts.org), a free public database, and only the barcode number is sent. Products are saved to your foods, so a second scan works offline.
 - **Read a label**: photograph the nutrition table and on-device OCR ([Tesseract.js](https://tesseract.projectnaptha.com)) fills in the numbers for you to check. Then you enter the grams you ate. Phone photos are the hard case, so the photo is straightened, its contrast stretched and (for shadows and uneven light) turned to black and white. It's then read up to six ways, including sideways, and the pass whose numbers add up wins. The check is that calories land near 4×protein + 4×carbs + 9×fat and that sugar and fibre don't exceed the carbs. It reads "per 100 g" in either column order, copes with %RDA columns, a number wrapped onto the next line, "(g)" read as "(9)", and a dropped decimal point or a stray "9" on a table that prints one decimal. If the numbers still don't add up, you're told so. It reads labels laid out as rows, as one paragraph ("Energy 512 kcal, Protein 7.2 g, …"), with several nutrients on a line, or with all the names in one block and the numbers in another. It accepts "Fats", "Fiber", "Proteins" and common misreads like "Prolein" or "Eneray". Boxed tables have their grid lines wiped out before reading, a tilted photo is straightened first, and white print on a dark pack is flipped. On 14 deliberately hard test photos (boxed, tilted, shaded, small print, coloured packs, white on dark, paragraph, wide columns, shadowed, sideways) it read 81 of 84 values correctly, and the 3 misses were flagged as not adding up. Every step has a time limit, so it can't hang. **See what the reader saw** on the result sheet shows the raw text, which helps when a label still won't read. Real photos can still fail, so always check the numbers against the label.
@@ -98,7 +101,7 @@ Under the food card on Today:
 
 - **Daily target, goal weight, you burn:** tap the target or the goal weight to change them. The sheet shows the date you'd reach your goal while you type. A target you set here is also the overeating limit; if a weight plan was setting it, the plan stops setting it. "You burn" is your Whoop average over the last 7 days, else your weight plan's estimate, else the Body & goal estimate.
 - **App plan vs You:** the app plan is where you'd be eating your target every day since your starting weight. "You" is your real pace: the average of your last 7 finished days with food logged (burn from Whoop where you entered it, otherwise your usual burn). Each shows the date it reaches your goal and kg a week.
-- **Chart:** the app plan (blue dashed) against your line from the calories you logged (solid), your weigh-ins (dots), your pace from today onwards (dotted) and the goal line.
+- **Chart:** the only weight chart in the app. It shows the app plan (blue dashed) against your line from the calories you logged (solid), your weigh-ins (dots), your pace from today onwards (dotted) and the goal line.
 - **Add eaten / Add burned:** a quick calorie entry for today, and today's Whoop total.
 
 ### Progress and calories in & out
@@ -206,7 +209,7 @@ tests/index.html      browser test runner
                  method: 'cash'|'upi'|'debit'|'credit', accountId, toAccountId?, kind?: 'account'|'toBank'|'toCash'|'cardBill',
                  sourceId?, categoryId?, personId?, note, offBalance?, hidden?, expectBack?, settles?, recurringId?, health?: { day, kind: 'reward'|'penalty' } }],
   health:     { enabled, startDate, stepGoal, calorieGoal, overMargin, reward, penalty /* paise */, method, accountId,
-                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, eatenKcal?, burn?: { total } },
+                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, injury?, eatenKcal?, burn?: { total } },
                 goalKg?, startWeight?: { kg, date } } }
 }
 ```

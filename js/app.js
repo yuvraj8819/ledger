@@ -291,7 +291,7 @@ function appsView() {
   const v = H.verdict(td, H.rulesFor(h, t));
   const waiting = h.enabled ? H.waitingDays(h) : [];
   const tg = TG();
-  const goalNow = H.rulesFor(h, t).calorieGoal; // Sundays can have their own goal
+  const goalNow = H.goalOf(td, H.rulesFor(h, t)); // Sundays can have their own goal, injury days a lower one
   const eaten = N.totals(td.meals || []);
   const water = (h.water[t] || []).reduce((s, x) => s + x, 0);
   const hr = new Date().getHours();
@@ -1112,9 +1112,10 @@ function dayLock(d) {
   const h = state.health, day = h.days[d];
   if (!day) return null;
   if (day.skip) return 'skip';
+  if (day.injury) return 'injury';
   return H.verdict(day, day.rules || H.rulesFor(h, d)).cheatDay ? 'cheat' : null;
 }
-const dayLockMsg = (d) => { const l = dayLock(d); return l === 'skip' ? `${fmtDay(d)} is skipped, so its steps don't count` : l === 'cheat' ? `${fmtDay(d)} is a cheat-meal day: −${rs(state.health.penalty)} is already counted, so its steps don't count` : null; };
+const dayLockMsg = (d) => { const l = dayLock(d); return l === 'skip' ? `${fmtDay(d)} is skipped, so its steps don't count` : l === 'injury' ? `${fmtDay(d)} is an injury day, so its steps don't count` : l === 'cheat' ? `${fmtDay(d)} is a cheat-meal day: −${rs(state.health.penalty)} is already counted, so its steps don't count` : null; };
 
 function applySteps(map, from) {
   const t = today(); let n = 0, last = null, held = 0;
@@ -1178,6 +1179,7 @@ function verdictCard(d, day, rules) {
   const why = v.reasons.length ? `Lost for ${v.reasons.join(' + ')}.` : '';
   let t1, s1, show = true;
   if (day?.skip) { t1 = 'Skipped'; s1 = 'Nothing counts for this day: no reward, no fine.'; show = false; }
+  else if (day?.injury) { t1 = 'Injury day'; s1 = `No money in or out for this day. Your calorie goal is ${nf0.format(rules.injuryCut ?? 500)} kcal lower: ${kcal(v.goal)}.`; show = false; }
   else if (d < h.startDate) { t1 = 'Before your rules started'; s1 = `Rules count from ${fmtDay(h.startDate)}.`; show = false; }
   else if (d === t) {
     t1 = 'If today ended now';
@@ -1211,7 +1213,7 @@ function healthView() {
   const stepPct = v.stepsKnown ? Math.min(1, v.steps / rules.stepGoal) : 0;
   const waiting = H.waitingDays(h);
   const month = H.healthSummary(state, `${C.monthKey(t)}-01`, t);
-  const limit = rules.calorieGoal + rules.overMargin;
+  const limit = v.goal + rules.overMargin;
   return `${dayNav(d, h.days[C.addDays(d, -1)] ? null : h.startDate)}
   ${waiting.length && d === t ? `<button class="row" data-act="h-day" data-d="${waiting[0]}"><div class="ic" style="background:rgba(244,183,64,.14);color:var(--warn)">${I.watch}</div><div class="mid"><div class="t">${waiting.length === 1 ? `${esc(fmtDay(waiting[0]))} needs its steps` : `${waiting.length} days need their steps`}</div><div class="s">They settle once the day's count is in</div></div><span class="chev">${I.chev}</span></button>` : ''}
 
@@ -1219,15 +1221,15 @@ function healthView() {
     <div class="head"><div class="eyebrow">${I.steps} Steps</div><span class="faint" style="font-size:12px">${day.stepsFrom === 'health' ? 'from Apple Health' : day.stepsFrom === 'typed' ? 'typed in' : ''}</span></div>
     <div class="h-big num">${v.stepsKnown ? nf0.format(v.steps) : '—'}<small>/ ${nf0.format(rules.stepGoal)}</small></div>
     <div class="meter ${v.stepsMet ? 'good' : stepPct < .5 && d !== t ? 'over' : ''}" style="margin-top:12px"><i style="width:${(stepPct * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${day.skip ? 'Skipped day: steps and food don’t count.' : v.cheatDay ? `Cheat-meal day: −${rs(rules.penalty)} is already counted, so steps don’t count.` : v.stepsMet ? `Goal hit · <b class="pos">+${rs(rules.reward)}</b>` : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'Not synced yet'}</div>
-    ${day.skip || v.cheatDay ? '' : `<div class="h-btns"><button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button><button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
+    <div class="foot">${day.skip ? 'Skipped day: steps and food don’t count.' : day.injury ? 'Injury day: steps don’t count, and no money moves in or out.' : v.cheatDay ? `Cheat-meal day: −${rs(rules.penalty)} is already counted, so steps don’t count.` : v.stepsMet ? `Goal hit · <b class="pos">+${rs(rules.reward)}</b>` : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'Not synced yet'}</div>
+    ${day.skip || day.injury || v.cheatDay ? '' : `<div class="h-btns"><button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button><button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
   </section>
 
   <button class="row" data-act="open-app" data-app="food" data-day="${d}" style="margin-top:12px"><div class="ic">${I.food}</div>
     <div class="mid"><div class="t">${kcal(v.kcal)} eaten${v.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${v.overate ? `Over the ${kcal(limit)} limit · −${rs(rules.penalty)}` : `Limit ${kcal(limit)}`}</div></div><span class="chev">${I.chev}</span></button>
 
   ${verdictCard(d, day, rules)}
-  ${d >= h.startDate ? `<button class="btn ghost skip-btn" data-act="h-skip" data-d="${d}">${day.skip ? 'Count this day again' : 'Skip this day'}</button><p class="faint skip-note">${day.skip ? 'Skipped: steps and food don’t count, and no money moves.' : 'Not tracking this day? Skip it and no reward or fine counts.'}</p>` : ''}
+  ${d >= h.startDate ? `<div class="h-btns day-opts"><button class="btn ghost ${day.injury ? 'on' : ''}" data-act="h-injury" data-d="${d}">${day.injury ? 'Not injured' : '🩹 Injured'}</button><button class="btn ghost" data-act="h-skip" data-d="${d}">${day.skip ? 'Count this day again' : 'Skip this day'}</button></div><p class="faint skip-note">${day.skip ? 'Skipped: steps and food don’t count, and no money moves.' : day.injury ? `Injury day: no money in or out, and the calorie goal is ${nf0.format(rules.injuryCut ?? 500)} kcal lower.` : `Injured? No money in or out that day, and the calorie goal drops ${nf0.format(rules.injuryCut ?? 500)} kcal. Skip takes the day out completely.`}</p>` : ''}
 
   <div class="eyebrow" style="margin:18px 4px 0">This month</div>
   <div class="stats" style="margin-top:8px">
@@ -1247,8 +1249,8 @@ function daysView() {
   const histRow = (x) => {
     const r = h.days[x] || {}; const rr = r.rules || H.rulesFor(h, x); const vv = H.verdict(r, rr);
     const done = H.stepsFinal(x, r, rr.stepGoal);
-    return `<button class="row" data-act="h-day" data-d="${x}"><div class="ic ${r.skip ? '' : done ? (vv.net >= 0 ? 'in' : 'out') : ''}">${r.skip ? '–' : done ? (vv.penalty ? '✕' : '✓') : '…'}</div>
-      <div class="mid"><div class="t">${esc(fmtDay(x))}</div><div class="s">${vv.stepsKnown ? nf0.format(vv.steps) : '—'} steps · ${kcal(vv.kcal)}${vv.cheat ? ' · cheat meal' : ''}${r.skip ? ' · skipped' : ''}</div></div>
+    return `<button class="row" data-act="h-day" data-d="${x}"><div class="ic ${r.skip || r.injury ? '' : done ? (vv.net >= 0 ? 'in' : 'out') : ''}">${r.skip ? '–' : r.injury ? '🩹' : done ? (vv.penalty ? '✕' : '✓') : '…'}</div>
+      <div class="mid"><div class="t">${esc(fmtDay(x))}</div><div class="s">${vv.stepsKnown ? nf0.format(vv.steps) : '—'} steps · ${kcal(vv.kcal)}${vv.cheat ? ' · cheat meal' : ''}${r.skip ? ' · skipped' : ''}${r.injury ? ' · injury' : ''}</div></div>
       <div class="amt ${done && vv.net > 0 ? 'in' : ''}">${done ? money(vv.net, { sign: true }) : '<span class="tag warn">sync</span>'}</div></button>`;
   };
   return `<div class="section-head" style="margin-top:4px"><h2>Since ${esc(fmtDay(h.startDate))}</h2></div>
@@ -1276,7 +1278,7 @@ function foodView() {
   const day = h.days[d] || { steps: null, meals: [] };
   const rules = day.rules || H.rulesFor(h, d);
   const v = H.verdict(day, rules);
-  const limit = rules.calorieGoal + rules.overMargin;
+  const limit = v.goal + rules.overMargin;
   const kcalPct = limit ? Math.min(1, v.kcal / limit) : 0;
   const meals = (day.meals || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
   return `${dayNav(d, C.addDays(t, -90))}
@@ -1402,7 +1404,7 @@ function foodSheet(d, meal) {
     <div class="btn-row">${meal ? `<button class="btn danger" data-fd-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-fd-save>${meal ? 'Save' : 'Add food'}</button></div>`);
   const left = () => {
     const k = Math.round(Number(($('#fd-kcal', sh).value || '0').replace(/,/g, ''))) || 0;
-    const total = before + k, lim = rules.calorieGoal + rules.overMargin;
+    const total = before + k, lim = H.goalOf(h.days[d], rules) + rules.overMargin;
     $('#fd-left', sh).textContent = total >= lim ? `That makes ${nf0.format(total)} kcal today, over the ${nf0.format(lim)} limit (−${rs(rules.penalty)}).` : `That makes ${nf0.format(total)} kcal today. ${nf0.format(lim - total)} left before the ${nf0.format(lim)} limit.`;
   };
   left();
@@ -1475,13 +1477,25 @@ document.addEventListener('click', (ev) => {
     case 'h-day': openHealthDay(d); break;
     case 'h-paste': pasteSteps(d); break;
     case 'h-steps': stepsSheet(d); break;
+    case 'h-injury': {
+      const on = !state.health.days[d]?.injury; const r0 = state.health.days[d]?.rules || H.rulesFor(state.health, d); const cut = r0.injuryCut ?? 500;
+      const when = d === today() ? 'today' : `on ${fmtDay(d)}`;
+      ask(on ? `Injured ${when}?` : `Not injured ${when}?`,
+        on ? `Steps don't count and no money moves in or out for this day. Its calorie goal drops ${nf0.format(cut)} kcal, to ${kcal(Math.max(0, r0.calorieGoal - cut))}. Any money it already settled comes back out of your ledger.` : 'Its steps and food count again, with the usual calorie goal.',
+        on ? 'Injury day' : 'Count it', false).then((yes) => {
+        if (!yes) return;
+        const rec = dayRec(d); if (on) { rec.injury = true; delete rec.skip; } else delete rec.injury;
+        healthCommit(on ? `${fmtDay(d)}: injury day · goal ${kcal(Math.max(0, r0.calorieGoal - cut))}` : `${fmtDay(d)} counts again`);
+      });
+      break;
+    }
     case 'h-skip': {
       const on = !state.health.days[d]?.skip;
       ask(on ? `Skip ${fmtDay(d)}?` : `Count ${fmtDay(d)} again?`,
         on ? 'No steps or food rules count for this day: no reward and no fine. Any money it already settled comes back out of your ledger.' : 'Its steps and food count again, and it settles into your ledger like any other day.',
         on ? 'Skip day' : 'Count it', on).then((yes) => {
         if (!yes) return;
-        const rec = dayRec(d); if (on) rec.skip = true; else delete rec.skip;
+        const rec = dayRec(d); if (on) { rec.skip = true; delete rec.injury; } else delete rec.skip;
         healthCommit(on ? `${fmtDay(d)} skipped` : `${fmtDay(d)} counts again`);
       });
       break;
@@ -1538,12 +1552,13 @@ function foodCard(d, day, rules, v, limit, kcalPct, meals) {
   const tg = TG(); const t = N.totals(meals);
   const quick = (act, icon, label) => `<button class="qa" data-act="${act}" data-d="${d}">${icon}<span>${label}</span></button>`;
   return `<section class="card h-card">
-    <div class="head"><div class="eyebrow">${I.food} Food</div><span class="faint" style="font-size:12px">goal ${kcal(rules.calorieGoal)}</span></div>
-    <div class="kc-row"><div class="h-big num">${nf0.format(Math.max(0, rules.calorieGoal - v.kcal))}<small>kcal left</small></div><div class="eaten"><span class="eyebrow">Eaten</span><b class="num">${nf0.format(v.kcal)}</b></div></div>
+    <div class="head"><div class="eyebrow">${I.food} Food</div><span class="faint" style="font-size:12px">goal ${kcal(v.goal)}${v.injured ? ' · injury' : ''}</span></div>
+    <div class="kc-row"><div class="h-big num">${nf0.format(Math.max(0, v.goal - v.kcal))}<small>kcal left</small></div><div class="eaten"><span class="eyebrow">Eaten</span><b class="num">${nf0.format(v.kcal)}</b></div></div>
     <div class="meter ${v.overate ? 'over' : kcalPct > .85 ? 'low' : ''}" style="margin-top:12px"><i style="width:${(kcalPct * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${!state.health.enabled ? `Goal ${kcal(rules.calorieGoal)}` : v.cheat ? `Cheat meal logged · <b class="neg">−${rs(rules.penalty)}</b>` : v.overByCalories ? `${kcal(v.over)} over your goal · <b class="neg">−${rs(rules.penalty)}</b>` : `${kcal(Math.max(0, limit - v.kcal))} left before the ${kcal(limit)} limit`}</div>
+    <div class="foot">${!state.health.enabled ? `Goal ${kcal(v.goal)}` : day?.skip ? 'Skipped day: food doesn’t count.' : v.injured ? `Injury day: goal ${nf0.format(rules.injuryCut ?? 500)} kcal lower, no money in or out.` : v.cheat ? `Cheat meal logged · <b class="neg">−${rs(rules.penalty)}</b>` : v.overByCalories ? `${kcal(v.over)} over your goal · <b class="neg">−${rs(rules.penalty)}</b>` : `${kcal(Math.max(0, limit - v.kcal))} left before the ${kcal(limit)} limit`}</div>
     ${macroBars(t, tg)}
     ${tg ? `<button class="link" data-act="h-breakdown" data-d="${d}" style="margin-top:10px;font-size:13px">Full breakdown</button>` : `<button class="link" data-act="h-body" style="margin-top:10px;font-size:13px">Set your body & goal for protein, carbs and fat targets</button>`}
+    ${state.health.enabled && d >= (state.health.startDate || d) && !day?.skip ? `<div class="check ${v.injured ? 'on' : ''}" data-act="h-injury" data-d="${d}" style="margin-top:12px"><span class="box">${v.injured ? I.check : ''}</span><div><div class="t">Injured ${d === today() ? 'today' : 'this day'}</div><div class="s">Calorie goal −${nf0.format(rules.injuryCut ?? 500)} kcal. Steps don’t count, no money in or out.</div></div></div>` : ''}
     <div class="qas">${quick('h-scan', I.barcode, 'Scan')}${quick('h-label', I.camera, 'Label')}${quick('h-recipes', I.bowl, 'Meal')}${quick('h-food', I.plus, 'Food')}</div>
     ${meals.length ? `<div class="list" style="margin-top:12px">${meals.map((m) => `<button class="row" data-act="h-meal" data-d="${d}" data-id="${m.id}"><div class="ic ${m.cheat ? 'out' : ''}">${m.cheat ? '🍕' : m.src === 'scanned' ? '▥' : m.src === 'recipe' ? '🥘' : '🍽️'}</div><div class="mid"><div class="t">${esc(m.name)}${m.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${esc([m.amount, fmtTime(m.time), m.p != null ? `P ${g1(m.p)} · C ${g1(m.c)} · F ${g1(m.f)}` : ''].filter(Boolean).join(' · '))}</div></div><div class="amt">${kcal(m.kcal)}</div></button>`).join('')}</div>` : ''}
   </section>`;
@@ -1620,9 +1635,8 @@ function progressCard() {
   const exp = N.expectedWeights(h.days, st.kg, st.date, t);
   const counted = exp.at(-1)?.counted || 0;
   const expNow = counted ? exp.at(-1).kg : null;
-  const svg = WC.progressChartSvg({ actual, expected: counted ? exp : [], targetKg: goal });
   const diff = expNow != null ? r1(now - expNow) : null;
-  const read = expNow == null ? 'Add what you eat and burn under Calories in & out, and a dashed line shows where your weight should be from those numbers.'
+  const read = expNow == null ? 'Add what you eat and burn under Calories in & out to see where your weight should be from those numbers. The chart is on Today, under Goal forecast.'
     : Math.abs(diff) < 0.3 ? `On track: your calories say ${r1(expNow)} kg, and you weigh ${now} kg.`
     : diff > 0 ? `You weigh ${diff} kg more than your calories say (${r1(expNow)} kg). Water and salt move the scale day to day, so watch the trend over a week or two.`
     : `You weigh ${Math.abs(diff)} kg less than your calories say (${r1(expNow)} kg).`;
@@ -1633,7 +1647,6 @@ function progressCard() {
       <div><span>${lost >= 0 ? 'Lost' : 'Gained'}</span><b class="num ${good ? 'pos' : ''}">${Math.abs(lost)}<small> kg</small></b><i>${goal != null ? `${toGo} kg to go` : '&nbsp;'}</i></div>
     </div>
     ${pct != null ? `<div class="pg-bar"><div class="meter good"><i style="width:${(pct * 100).toFixed(1)}%"></i></div><div class="pg-ends"><span>${st.kg} kg</span><span>${Math.round(pct * 100)}% there</span><span>Goal ${goal} kg</span></div></div>` : ''}
-    ${svg ? `<div class="pchart-wrap">${svg}</div><div class="plegend"><span><i class="lk"></i>Your weight</span>${counted ? '<span><i class="lk exp"></i>From your calories</span>' : ''}${goal != null ? '<span><i class="lk goal"></i>Goal</span>' : ''}</div>` : ''}
     <p class="faint pg-read">${read}</p>
   </section>`;
 }
@@ -2191,14 +2204,36 @@ function pickFood({ day, mode = 'log', onPick } = {}) {
 }
 
 // ---------------------------------------------------------------- amount
+/** How much of an ingredient went into a saved meal: grams (or ml) when known, else servings. */
+const baseQty = (it) => (Number(it?.g) > 0 ? { v: Number(it.g), u: anyFood(it.ref)?.unit || 'g' } : { v: Number(it?.servings) || 1, u: '×' });
+/** An ingredient at `f` times its usual amount. */
+function scaleItem(it, f) {
+  const o = { ...it };
+  for (const [k] of N.NUTRIENTS) if (o[k] != null) o[k] = k === 'kcal' || k === 'na' ? Math.round(o[k] * f) : Math.round(o[k] * f * 10) / 10;
+  if (o.g != null) o.g = Math.round(o.g * f);
+  if (o.servings != null) o.servings = Math.round(o.servings * f * 100) / 100;
+  return o;
+}
 function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
   const perGram = !!food.serving?.g;
   const startG = existing ? (existing.servings != null ? null : existing.g ?? null) : (['scanned', 'label'].includes(food.source) ? food.usualG || food.serving.g : null);
   const a = { useG: perGram && startG != null, g: startG ?? food.serving?.g ?? 100, servings: existing?.servings ?? 1, cheat: !!existing?.cheat, time: existing?.time || (day === today() ? nowTime() : '13:00') };
   const unit = food.unit || 'g';
   const amount = () => (a.useG ? { g: a.g } : { servings: a.servings });
+  // Advanced (saved meals): change how much of each ingredient went in this time. The saved meal stays as it is.
+  const recipe = food.source === 'recipe' ? state.health.recipes.find((x) => x.id === food.recipeId) : null;
+  const items = recipe?.items || [];
+  a.mix = existing?.mix?.length === items.length ? existing.mix.slice() : items.map(() => 1);
+  a.adv = !!recipe && mode === 'log' && a.mix.some((f) => f !== 1);
+  const changed = () => a.mix.some((f) => Math.abs(f - 1) > 1e-6);
+  const curFood = () => (recipe && changed() ? { ...recipeFood({ ...recipe, items: items.map((it, i) => scaleItem(it, a.mix[i])) }), id: food.id } : food);
+  const advRows = () => items.map((it, i) => { const q = baseQty(it); const cur = r2(q.v * a.mix[i]);
+    return `<div class="adv-row"><div class="mid"><div class="t">${esc(it.name)}</div><div class="s">Usually ${q.u === '×' ? `${q.v} serving${q.v === 1 ? '' : 's'}` : `${q.v} ${q.u}`} · <span data-adv-k="${i}">${kcal(Math.round((it.kcal || 0) * a.mix[i]))}</span></div></div>
+      <div class="adv-in"><button class="icon-btn" data-adv-step="${i}" data-dir="-1" aria-label="Less">−</button><input class="num" data-adv="${i}" inputmode="decimal" value="${cur}" aria-label="${esc(it.name)} amount"><span class="faint">${q.u}</span><button class="icon-btn" data-adv-step="${i}" data-dir="1" aria-label="More">+</button></div></div>`; }).join('');
+  const advBlock = () => (recipe && mode === 'log' && items.length ? `<div class="check ${a.adv ? 'on' : ''}" data-am-adv style="margin-top:16px"><span class="box">${a.adv ? I.check : ''}</span><div><div class="t">Advanced: change ingredients</div><div class="s">Change how much of each ingredient went in this time. Your saved meal stays the same.</div></div></div>
+    ${a.adv ? `<div class="adv-list">${advRows()}${changed() ? '<button class="link" data-adv-reset style="margin-top:10px;font-size:13px">Back to the usual amounts</button>' : ''}</div>` : ''}` : '');
   const preview = () => {
-    const n = N.scale(food, amount());
+    const n = N.scale(curFood(), amount());
     return `<div class="amt-hero"><div class="h-big num">${nf0.format(n.kcal || 0)}<small>kcal</small></div><div class="s faint">${esc(N.amountLabel(food, amount()))}</div></div>
       <div class="tg-grid">${N.NUTRIENTS.slice(1).map(([k, l, u]) => `<div><span>${l}</span><b class="num">${n[k] == null ? '—' : `${n[k]} ${u}`}</b></div>`).join('')}</div>`;
   };
@@ -2209,6 +2244,7 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
       : `<div class="field"><div class="eyebrow label">How many</div><div class="opts three">${[0.25, 0.5, 1, 1.5, 2, 3].map((x) => `<button class="opt ${a.servings === x ? 'on' : ''}" data-sv="${x}">${{ 0.25: '¼', 0.5: '½', 1.5: '1½' }[x] || x}</button>`).join('')}</div>
         <div class="amount-box" style="margin-top:10px"><input id="am-s" class="num" inputmode="decimal" value="${a.servings}" style="font-size:22px"><span class="faint" style="font-size:14px;padding-right:6px">× ${esc(food.serving?.label || 'serving')}</span></div></div>`}
     <div id="am-prev">${preview()}</div>
+    ${advBlock()}
     ${mode === 'log' ? `<div class="field"><label class="eyebrow" for="am-t">Time</label><input class="input num" type="time" id="am-t" value="${a.time}"></div>
       <div class="check ${a.cheat ? 'on' : ''}" data-am-cheat style="margin-top:16px"><span class="box">${a.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day whatever the calories: −${rs(state.health.penalty)}, once a day at most, and that day's steps don't count.</div></div></div>` : ''}
     <div class="btn-row">${existing ? `<button class="btn danger" data-am-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-am-ok>${existing ? 'Save' : mode === 'build' ? 'Add to meal' : 'Add food'}</button></div>`;
@@ -2219,12 +2255,18 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
     if (gi) a.g = Math.max(0, Number(gi.value.replace(',', '.')) || 0);
     if (si) a.servings = Math.max(0, Number(si.value.replace(',', '.')) || 0);
     if (ti) a.time = ti.value;
+    sh.querySelectorAll('[data-adv]').forEach((inp) => { const i = Number(inp.dataset.adv); const b = baseQty(items[i]).v; const q = Math.max(0, Number(inp.value.replace(',', '.')) || 0); a.mix[i] = b > 0 ? q / b : 1; });
   };
+  const advKcal = () => sh.querySelectorAll('[data-adv-k]').forEach((x) => { const i = Number(x.dataset.advK); x.textContent = kcal(Math.round((items[i].kcal || 0) * a.mix[i])); });
   const redraw = () => { const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; };
-  sh.addEventListener('input', () => { pull(); $('#am-prev', sh).innerHTML = preview(); });
+  sh.addEventListener('input', () => { pull(); advKcal(); $('#am-prev', sh).innerHTML = preview(); });
   sh.addEventListener('click', (ev) => {
     const m = ev.target.closest('[data-am]'); if (m) { pull(); a.useG = m.dataset.am === 'g'; return redraw(); }
     const sv = ev.target.closest('[data-sv]'); if (sv) { a.servings = Number(sv.dataset.sv); return redraw(); }
+    if (ev.target.closest('[data-am-adv]')) { pull(); a.adv = !a.adv; if (!a.adv) a.mix = items.map(() => 1); return redraw(); }
+    if (ev.target.closest('[data-adv-reset]')) { a.mix = items.map(() => 1); return redraw(); }
+    const st = ev.target.closest('[data-adv-step]');
+    if (st) { pull(); const i = Number(st.dataset.advStep); const q = baseQty(items[i]); const step = q.u === 'g' || q.u === 'ml' ? (q.v >= 40 ? 10 : q.v >= 10 ? 5 : 1) : 0.25; const cur = Math.max(0, r2(q.v * a.mix[i] + step * Number(st.dataset.dir))); a.mix[i] = q.v > 0 ? cur / q.v : 1; return redraw(); }
     const ch = ev.target.closest('[data-am-cheat]'); if (ch) { a.cheat = !a.cheat; ch.classList.toggle('on', a.cheat); $('.box', ch).innerHTML = a.cheat ? I.check : ''; return; }
     if (ev.target.closest('[data-am-del]')) {
       const rec = dayRec(day); rec.meals = rec.meals.filter((x) => x.id !== existing.id);
@@ -2233,8 +2275,8 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
     if (!ev.target.closest('[data-am-ok]')) return;
     pull();
     if (a.useG ? !(a.g > 0) : !(a.servings > 0)) return warn('How much did you have?');
-    const amt = amount(); const n = N.scale(food, amt);
-    const item = { name: food.brand && !food.name.includes(food.brand) ? `${food.name} · ${food.brand}` : food.name, ref: food.id, src: food.source, amount: N.amountLabel(food, amt), ...amt, ...n, kcal: n.kcal || 0 };
+    const amt = amount(); const n = N.scale(curFood(), amt); const mixed = recipe && changed();
+    const item = { name: food.brand && !food.name.includes(food.brand) ? `${food.name} · ${food.brand}` : food.name, ref: food.id, src: food.source, amount: N.amountLabel(food, amt) + (mixed ? ' · ingredients changed' : ''), ...amt, ...n, kcal: n.kcal || 0, mix: mixed ? a.mix.map((f) => Math.round(f * 1000) / 1000) : undefined };
     if (a.useG) item.g = a.g; else if (food.serving?.g) item.g = Math.round(food.serving.g * a.servings);
     if (mode === 'build') { closeSheet(); closeSheet(); onPick?.(item); return; }
     const rec = dayRec(day);
@@ -2399,7 +2441,7 @@ function recipeSheet(existing) {
 
 function breakdownSheet(d) {
   const meals = state.health.days[d]?.meals || []; const t = N.totals(meals); const tg = TG();
-  const goal = { kcal: (state.health.days[d]?.rules || H.rulesFor(state.health, d)).calorieGoal, p: tg?.protein, c: tg?.carbs, f: tg?.fat, fib: tg?.fibre, sug: tg?.sugarMax, na: tg?.sodiumMax };
+  const goal = { kcal: H.goalOf(state.health.days[d], state.health.days[d]?.rules || H.rulesFor(state.health, d)), p: tg?.protein, c: tg?.carbs, f: tg?.fat, fib: tg?.fibre, sug: tg?.sugarMax, na: tg?.sodiumMax };
   const missing = meals.filter((m) => m.p == null).length;
   openSheet(`Breakdown · ${fmtDay(d)}`, `
     <div class="card" style="padding:4px 18px">${N.NUTRIENTS.map(([k, l, u]) => { const cap = k === 'sug' || k === 'na'; const over = goal[k] && t[k] > goal[k]; return `<div class="line-item"><div class="grow"><div class="t">${l}</div><div class="track" style="margin-top:8px"><i style="width:${goal[k] ? Math.min(100, (t[k] / goal[k]) * 100) : 0}%;${over && cap ? 'background:var(--neg)' : ''}"></i></div></div><div class="num" style="font-weight:650;text-align:right;min-width:96px">${g1(t[k])} <span class="faint" style="font-weight:500">/ ${goal[k] ?? '—'}${cap ? ' max' : ''} ${u}</span></div></div>`; }).join('')}</div>
