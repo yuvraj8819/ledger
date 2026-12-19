@@ -204,6 +204,7 @@ export function healthSummary(state, from, to) {
 export function frequentFoods(health, limit = 8) {
   const m = new Map();
   for (const day of Object.values(health?.days || {})) for (const f of day.meals || []) {
+    if (f.mix) continue; // a meal with its ingredients changed that one time isn't offered again at those amounts
     const k = `${f.name.toLowerCase()}|${f.kcal}`;
     const r = m.get(k) || { name: f.name, kcal: f.kcal, count: 0 };
     r.count++; m.set(k, r);

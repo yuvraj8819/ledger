@@ -691,7 +691,11 @@ test('foods: restaurant soups and cafe extras can be found, with the right diet'
     h.days['2026-12-01'].skip = true; h.days['2026-12-02'].skip = true;
     const ch = H.syncHealth(st, '2026-12-05', () => 'y'); eq(st.entries.filter((e) => e.health).length, 0); eq(ch[0].delta, 100000);
     eq(H.waitingDays(h, '2026-12-05').includes('2026-12-02'), false);
-  });  test('injury day: goal 500 lower, steps never count, no money in or out, never waits', () => {
+  });  test('a meal logged with changed ingredients is a one-off: not offered again at those amounts', () => {
+    const h = { days: { a: { meals: [{ name: 'Fried rice', kcal: 549 }, { name: 'Fried rice', kcal: 450, mix: [0.75, 1.333, 0.5] }] } } };
+    eq(H.frequentFoods(h).map((f) => f.kcal), [549]);
+  });
+  test('injury day: goal 500 lower, steps never count, no money in or out, never waits', () => {
     const r = { ...rules, injuryCut: 500 };
     const v = H.verdict({ steps: 12000, meals: [{ kcal: 1700 }], injury: true }, r);
     eq([v.injured, v.goal, v.reward, v.penalty, v.reasons], [true, 1500, 0, 0, []]);
