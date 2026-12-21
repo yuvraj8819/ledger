@@ -152,6 +152,15 @@ Motion is off when the phone has "reduce motion" turned on. Switching tabs only 
 - **Hide amounts:** the eye button blurs every number on screen, including totals, counts, dates and numbers inside sentences, in sheets, search results and messages. The digits you're typing and the passcode/calculator keys stay readable.
 - **Updates:** the installed app checks for a new version whenever it comes back to the front, and reloads into it. It waits if you're in the middle of filling in a sheet, then shows "Updated to version …". The running version is at the bottom of Settings.
 
+### Dashboard & WHOOP (optional)
+
+Health → Setup → **Dashboard & WHOOP** connects Balance to your own private health dashboard, a separate project. Copy a code there and paste it here.
+
+- **Steps come from WHOOP by themselves**, checked on open, on return and every 5 minutes.
+- **The day ends when you sleep, not at midnight**, for Health, Diet & food and Training. At 3 a.m. it's still the day you started. Money entries keep the calendar date. If WHOOP hasn't noticed you woke up, tap **I've slept**. The old day never runs past noon.
+- **Settling:** a day under the step goal is fined only once WHOOP closes it. Days before you connected, days already settled and final counts you typed don't change.
+- **What's sent:** food, water, weight and training. Never money, people or the passcode. The key is kept apart from your data, so it isn't in backups. One device can be connected at a time.
+
 ### Training (the fourth app)
 
 - **Your week** (Plan tab): Monday chest & triceps, Tuesday back & biceps, Wednesday legs, Thursday chest & triceps (different exercises from Monday), Friday back & biceps (different from Tuesday), Saturday shoulders & arms, Sunday rest. Tap a day to change its muscles and exercises, reorder them, or fill in suggestions. **Reset to my split** brings the default back.
@@ -195,6 +204,7 @@ js/scan.js            camera barcode scanning, Open Food Facts lookup, label OCR
 js/training.js        training plan, workouts, attendance, personal records (pure, tested)
 js/exercises.js       exercise library and the default weekly split
 js/health.js          steps + food rules: verdicts, settling into entries, step parsing (pure, tested)
+js/link.js            your dashboard: the sleep-based day, WHOOP steps, what gets sent (pure half tested)
 js/store.js           saved data shape, localStorage, snapshots, backups, PIN hashing, demo data
 js/app.js             screens, sheets, events
 js/icons.js           inline SVG icons
@@ -226,7 +236,7 @@ tests/index.html      browser test runner
 
 ## Privacy and limits
 
-- Data never leaves the device unless you export it. Clearing the browser's site data deletes it, so keep a backup file. A snapshot is also kept for each of the last 10 days you made changes.
+- Data never leaves the device unless you export it or connect your own dashboard (food, water, weight and training only). Clearing the browser's site data deletes it, so keep a backup file. A snapshot is also kept for each of the last 10 days you made changes.
 - The PIN is a privacy screen, not encryption. It's stored as a SHA-256 hash, and the data in localStorage is readable by anyone with access to the unlocked device's browser tools.
 - Pay only hands off to your UPI app through a `upi://` link. It never handles PINs or bank details. On a computer there's no UPI app, so use **Just log it**.
 - Not built yet: reading receipts from a photo, sync between devices, multiple currencies.

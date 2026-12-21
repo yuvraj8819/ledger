@@ -88,7 +88,9 @@ export function stepsFinal(date, day, stepGoal) {
   // a cheat-meal day settles with its fine without waiting for steps (under the rules that say so)
   if ((day?.meals || []).some((m) => m.cheat) && (!day.rules || day.rules.cheatNoSteps)) return true;
   if (day?.steps == null) return false;
-  if (day.steps >= stepGoal || !day.stepsAt) return true;
+  if (day.steps >= stepGoal) return true;
+  if (day.stepsFrom === 'whoop') return !!day.stepsClosed; // final once WHOOP closes the day, when you fall asleep
+  if (!day.stepsAt) return true;
   const cutoff = parseDate(date); cutoff.setHours(23, 30, 0, 0);
   return day.stepsAt >= cutoff.getTime();
 }

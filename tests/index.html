@@ -22,6 +22,7 @@ import * as EX from '../js/exercises.js';
 import * as N from '../js/nutrition.js';
 import * as F from '../js/foods.js';
 import * as WC from '../js/weightchart.js';
+import * as LK from '../js/link.js';
 
 const results = [];
 const test = (name, fn) => { try { fn(); results.push([name, true]); } catch (e) { results.push([name, false, e.message]); } };
@@ -813,6 +814,63 @@ test('training: days before you started using Training are not counted as absent
   eq(T.dayStatus(t, {}, '2026-12-15', '2026-12-19'), 'before'); eq(T.dayStatus(t, {}, '2026-12-18', '2026-12-19'), 'unmarked');
   t.attendance['2026-12-15'] = 'absent'; eq(T.dayStatus(t, {}, '2026-12-15', '2026-12-19'), 'absent', 'a mark you set still counts');
   const sm = T.attendanceSummary(t, {}, '2026-12-14', '2026-12-19', '2026-12-19'); eq([sm.before, sm.absent, sm.unmarked, sm.planned], [2, 1, 2, 1]);
+});
+
+// ---------- dashboard link: the day ends when you sleep ----------
+const LINK = (o = {}) => ({ url: 'https://x.workers.dev', token: 't', since: '2026-12-20', currentDay: '2026-12-21', at: new Date(2026, 11, 22, 0, 30).getTime(), sent: {}, ...o });
+const AT = (d, h, m = 0) => new Date(2026, 11, d, h, m);
+const HS = (days = {}) => { const s = base(); Object.assign(s.health, { enabled: true, startDate: '2026-12-15', days }); H.ensureTags(s); return s; };
+test('link: 3 a.m. is still yesterday until WHOOP says you slept', () => {
+  eq(LK.lifeDay(LINK(), AT(22, 3)), '2026-12-21'); eq(LK.lifeDay(LINK(), AT(21, 23)), '2026-12-21');
+  eq(LK.lifeDay(LINK({ currentDay: '2026-12-22' }), AT(22, 3)), '2026-12-22', 'slept');
+  eq(LK.lifeDay(LINK({ started: '2026-12-22' }), AT(22, 8)), '2026-12-22', 'started by hand');
+  eq(LK.lifeDay(LINK(), AT(22, 12)), '2026-12-22', 'never past noon');
+  eq(LK.lifeDay(LINK({ currentDay: '2026-12-19' }), AT(22, 3)), '2026-12-22', 'stale answer');
+  eq(LK.lifeDay(null, AT(22, 3)), '2026-12-22', 'not connected'); eq(LK.lifeDay(LINK({ token: null }), AT(22, 3)), '2026-12-22');
+});
+test('link: nothing settles after midnight until WHOOP has been asked', () => {
+  eq(LK.settleDay(LINK({ at: AT(21, 22).getTime(), currentDay: '2026-12-20' }), AT(22, 1)), '2026-12-21');
+  eq(LK.settleDay(LINK({ currentDay: '2026-12-22' }), AT(22, 8)), '2026-12-22');
+  eq(LK.settleDay(LINK({ at: AT(21, 22).getTime() }), AT(22, 13)), '2026-12-22'); eq(LK.settleDay(null, AT(22, 1)), '2026-12-22');
+});
+test('link: a WHOOP day is fined only once WHOOP closes it', () => {
+  const s = HS(), l = LINK();
+  LK.applyWhoop(s, l, { '2026-12-21': { steps: 6000, closed: false } });
+  H.syncHealth(s, '2026-12-22'); eq(s.entries.length, 0, 'still open'); eq(H.waitingDays(s.health, '2026-12-22')[0], '2026-12-21');
+  LK.applyWhoop(s, l, { '2026-12-21': { steps: 7000, closed: true } });
+  H.syncHealth(s, '2026-12-22'); eq(s.entries.map((e) => [e.date, e.type, e.amount]), [['2026-12-21', 'spent', 100000]]);
+  H.syncHealth(s, '2026-12-22'); eq(s.entries.length, 1, 'never twice');
+  LK.applyWhoop(s, l, { '2026-12-21': { steps: 10020, closed: true } }); // WHOOP caught up late
+  H.syncHealth(s, '2026-12-22'); eq(s.entries.map((e) => [e.type, e.amount]), [['received', 50000]]);
+});
+test('link: settled days, days before the link and counts you typed stay as they are', () => {
+  const s = HS({ '2026-12-18': { steps: 12000, stepsAt: 1, stepsFrom: 'health', meals: [] }, '2026-12-20': { steps: 11000, stepsAt: AT(20, 23, 50).getTime(), stepsFrom: 'health', meals: [] }, '2026-12-21': { steps: 9000, stepsAt: AT(22, 1).getTime(), stepsFrom: 'typed', meals: [] } });
+  H.syncHealth(s, '2026-12-21'); const before = JSON.stringify(s.entries);
+  const n = LK.applyWhoop(s, LINK(), Object.fromEntries(['17', '18', '19', '20', '21'].map((d) => [`2026-12-${d}`, { steps: 1, closed: true }])));
+  eq(n, 0); H.syncHealth(s, '2026-12-21'); eq(JSON.stringify(s.entries), before);
+});
+test('link: missing steps are not zero, and cheat, injury and skip days are left alone', () => {
+  const s = HS({ '2026-12-21': { steps: null, meals: [], injury: true } });
+  eq(LK.applyWhoop(s, LINK(), { '2026-12-20': { steps: null, closed: true } }), 0); eq(s.health.days['2026-12-20'], undefined);
+  eq(LK.applyWhoop(s, LINK(), { '2026-12-21': { steps: 500, closed: true } }, (d) => !!s.health.days[d]?.injury), 0);
+});
+test('link: WHOOP starts at the day you are in, unless it was already settled', () => {
+  const s = HS(); eq(LK.firstDay(s, '2026-12-21', '2026-12-22'), '2026-12-21');
+  s.entries.push(E({ type: 'spent', amount: 1, health: { day: '2026-12-21', kind: 'penalty' } })); eq(LK.firstDay(s, '2026-12-21', '2026-12-22'), '2026-12-22');
+});
+test('link: the dashboard gets food and training, never money', () => {
+  const s = HS({ '2026-12-21': { steps: 5, stepsFrom: 'whoop', meals: [{ id: 'm', name: 'Dal', kcal: 400, p: 20, c: 50, f: 9, time: '13:00' }] } });
+  s.entries.push(E({ type: 'spent', amount: 77777, note: 'secret' })); s.settings.pinHash = 'hash'; s.people.push({ id: 'p', name: 'Aman' });
+  s.training.sessions['2026-12-21'] = { items: [{ ex: 'ex:barbell-bench-press', sets: [{ kg: 60, reps: 10, done: true }, { kg: 60, reps: 8, done: false }] }], label: 'Chest' };
+  const p = LK.payload(s, '2026-12-22'), d = p['2026-12-21'], txt = JSON.stringify(p);
+  eq([d.kcal, d.protein, d.goalKcal, d.training.sets, d.attendance], [400, 20, 2000, 1, 'present']);
+  for (const x of ['77777', 'secret', 'hash', 'Aman']) eq(txt.includes(x), false, x);
+  const c = LK.changed(p, {}); eq(Object.keys(c.days), ['2026-12-21']); eq(LK.changed(p, c.marks).days, {}); eq(LK.changed({}, c.marks).days, { '2026-12-21': {} });
+});
+test('link: reads the copied code, with or without the dash, and refuses other sites', () => {
+  eq(LK.parsePair('https://health.abc.workers.dev ABCDE-FGH23'), { url: 'https://health.abc.workers.dev', code: 'ABCDEFGH23' });
+  eq(LK.parsePair('health.abc.workers.dev\nabcdefgh23').code, 'ABCDEFGH23');
+  for (const bad of ['ABCDE-FGH23', 'https://health.abc.workers.dev', 'https://evil.com ABCDE-FGH23', 'https://a.workers.dev.evil.com ABCDE-FGH23', '']) eq(LK.parsePair(bad), null, bad);
 });
 
 const failed = results.filter((r) => !r[1]);

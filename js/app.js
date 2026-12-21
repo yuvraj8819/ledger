@@ -9,9 +9,11 @@ import * as SC from './scan.js';
 import * as WC from './weightchart.js';
 import * as T from './training.js';
 import * as E from './exercises.js';
+import * as LK from './link.js';
 
 // ================================================================ state
 let state = S.load();
+let link = LK.loadLink(); // your health dashboard, if connected
 const ui = {
   tab: location.hash.slice(1) || null, // null = the launcher
   period: 'month',
@@ -54,6 +56,7 @@ function commit(msg, sound = 'success') {
   if (msg) ui.fresh = true;
   render();
   if (msg) toast(msg);
+  sendSoon();
   const moved = balanceSound();
   if (moved) { X.play(moved); moneyMoment(moved); } else if (msg) X.play(sound);
 }
@@ -125,6 +128,8 @@ const money = (p, opts) => `<span class="num money">${rs(p, opts)}</span>`;
 const byId = (list, id) => list.find((x) => x.id === id);
 const nameOf = (list, id) => byId(list, id)?.name || '';
 const today = () => C.isoDate();
+/** The day Health, Food and Training are in: with WHOOP connected it ends when you sleep, not at midnight. */
+const lifeToday = () => LK.lifeDay(link);
 const nowTime = () => { const d = new Date(); return `${C.pad(d.getHours())}:${C.pad(d.getMinutes())}`; };
 function fmtTime(t) {
   if (!t) return '';
@@ -132,7 +137,7 @@ function fmtTime(t) {
   return `${((h + 11) % 12) + 1}:${C.pad(m)} ${h < 12 ? 'AM' : 'PM'}`;
 }
 function fmtDay(d) {
-  const t = today();
+  const t = appOf(ui.tab) === 'ledger' ? today() : lifeToday();
   if (d === t) return 'Today';
   if (d === C.addDays(t, -1)) return 'Yesterday';
   const dt = C.parseDate(d);
@@ -259,7 +264,7 @@ function render() {
   const theme = themeOf(s);
   document.documentElement.dataset.theme = theme;
   document.body.dataset.app = appOf(ui.tab) || 'apps'; // each app wears its own colour
-  ui.day = today();
+  ui.day = today() + lifeToday();
   X.setEnabled(s.sound !== false);
   X.setPlayOnSilent(s.soundSilent === true); // off unless chosen: it pauses Spotify
   document.body.classList.toggle('privacy', !!s.hideAmounts);
@@ -292,10 +297,10 @@ function render() {
 function appsView() {
   const b = C.balances(state);
   const safe = C.safeToSpend(state);
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const td = h.days[t] || {};
   const v = H.verdict(td, H.rulesFor(h, t));
-  const waiting = h.enabled ? H.waitingDays(h) : [];
+  const waiting = h.enabled ? H.waitingDays(h, lifeToday()) : [];
   const tg = TG();
   const goalNow = H.goalOf(td, H.rulesFor(h, t)); // Sundays can have their own goal, injury days a lower one
   const eaten = N.totals(td.meals || []);
@@ -993,7 +998,7 @@ function settingsPage(page) {
       const sn = ev.target.closest('[data-snap]')?.dataset.snap;
       if (sn != null) { const snap = S.listSnapshots()[Number(sn)]; if (await ask('Restore snapshot?', `Go back to ${esc(fmtDay(snap.date))} (${snap.count} entries)? What you have now is replaced.`, 'Restore', true)) { swapState(S.parseBackup(JSON.stringify(snap.data))); closeAllSheets(); commit('Snapshot restored'); } }
       if (ev.target.closest('[data-demo]')) { if (await ask('Load demo data?', 'This replaces everything on this device with sample entries. Back up first if you need your data.', 'Load demo', true)) { swapState(S.demoState()); closeAllSheets(); ui.tab = null; history.replaceState(null, '', location.pathname); commit('Demo data loaded'); window.scrollTo(0, 0); } }
-      if (ev.target.closest('[data-erase]')) { if (await ask('Erase everything?', 'All entries, accounts, snapshots and your passcode are deleted from this device. This can’t be undone.', 'Erase', true)) { S.clearAll(); swapState(S.defaultState()); ui.locked = false; ui.tab = null; ui.pushed = false; history.replaceState(null, '', location.pathname); closeAllSheets(); render(); window.scrollTo(0, 0); toast('Erased'); } }
+      if (ev.target.closest('[data-erase]')) { if (await ask('Erase everything?', 'All entries, accounts, snapshots and your passcode are deleted from this device. This can’t be undone.', 'Erase', true)) { S.clearAll(); link = null; LK.saveLink(null); swapState(S.defaultState()); ui.locked = false; ui.tab = null; ui.pushed = false; history.replaceState(null, '', location.pathname); closeAllSheets(); render(); window.scrollTo(0, 0); toast('Erased'); } }
     });
   }
   openSheet(title, html, { onMount: mount });
@@ -1082,7 +1087,7 @@ async function download(name, blob) {
 // Steps come from Apple Health through an iPhone Shortcut (see "Connect Apple Watch"), or are typed in.
 // Food is logged here. Each finished day is settled into the ledger by health.js: +₹500 for the step
 // goal, and one −₹1,000 if you missed it or overate. Never two penalties on one day.
-const healthDay = () => { const t = today(); return ui.hday && ui.hday < t ? ui.hday : t; };
+const healthDay = () => { const t = lifeToday(); return ui.hday && ui.hday < t ? ui.hday : t; };
 const dayRec = (d) => (state.health.days[d] ||= { steps: null, meals: [] });
 const kcal = (n) => `${nf0.format(n)} kcal`;
 function openHealthDay(d) { ui.tab = 'health'; ui.hday = d; history.replaceState(null, '', '#health'); render(); window.scrollTo(0, 0); }
@@ -1091,7 +1096,7 @@ function openHealthDay(d) { ui.tab = 'health'; ui.hday = d; history.replaceState
 function runHealthRules() {
   if (!state.health.enabled) return null;
   H.ensureTags(state);
-  const changes = H.syncHealth(state, today(), S.uid);
+  const changes = H.syncHealth(state, LK.settleDay(link), S.uid);
   return changes.length ? { changes, net: changes.reduce((s, c) => s + c.delta, 0) } : null;
 }
 function healthCommit(msg) {
@@ -1127,7 +1132,7 @@ function dayLock(d) {
 const dayLockMsg = (d) => { const l = dayLock(d); return l === 'skip' ? `${fmtDay(d)} is skipped, so its steps don't count` : l === 'injury' ? `${fmtDay(d)} is an injury day, so its steps don't count` : l === 'cheat' ? `${fmtDay(d)} is a cheat-meal day: −${rs(state.health.penalty)} is already counted, so its steps don't count` : null; };
 
 function applySteps(map, from) {
-  const t = today(); let n = 0, last = null, held = 0;
+  const t = lifeToday(); let n = 0, last = null, held = 0;
   for (const [d, steps] of Object.entries(map)) {
     if (d > t) continue;
     if (dayLock(d)) { held++; continue; }
@@ -1144,7 +1149,7 @@ function importStepsFromLink() {
   const got = H.parseSteps(decodeURIComponent(m[1]));
   if (!Object.keys(got).length) return;
   if (!state.health.enabled) { setTimeout(() => toast('Set up Health first, then sync your steps again'), 700); return; }
-  const t = today();
+  const t = lifeToday();
   for (const [d, steps] of Object.entries(got)) if (d <= t) Object.assign(dayRec(d), { steps, stepsAt: Date.now(), stepsFrom: 'health' });
   S.save(state);
   setTimeout(() => toast(`Steps synced from Apple Health`), 700);
@@ -1182,7 +1187,7 @@ function healthIntro() {
 }
 
 function verdictCard(d, day, rules) {
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const v = H.verdict(day, rules);
   const amts = (x) => `<div class="amts">${x.reward ? `<span class="plus num">+${rs(x.reward)}</span>` : ''}${x.penalty ? `<span class="minus num">−${rs(x.penalty)}</span>` : ''}${!x.reward && !x.penalty ? '<span class="num">₹0</span>' : ''}</div>`;
   const why = v.reasons.length ? `Lost for ${v.reasons.join(' + ')}.` : '';
@@ -1192,18 +1197,18 @@ function verdictCard(d, day, rules) {
   else if (d < h.startDate) { t1 = 'Before your rules started'; s1 = `Rules count from ${fmtDay(h.startDate)}.`; show = false; }
   else if (d === t) {
     t1 = 'If today ended now';
-    s1 = v.cheatDay ? 'Cheat-meal day: the fine counts and steps don’t. Settles after midnight.' : v.stepsKnown ? `${why} Settles into your ledger after midnight.` : 'Steps not synced yet today. Settles after midnight once they are.';
+    s1 = v.cheatDay ? `Cheat-meal day: the fine counts and steps don’t. Settles ${settleWhen()}.` : v.stepsKnown ? `${why} Settles into your ledger ${settleWhen()}.` : `Steps not synced yet today. Settles ${settleWhen()}, once they are.`;
     if (!v.stepsKnown && !v.cheatDay) show = false;
   } else if (!H.stepsFinal(d, day, rules.stepGoal)) {
     t1 = 'Waiting for the final step count'; show = false;
-    s1 = day.steps != null ? `Only ${nf0.format(day.steps)} steps were synced, at ${new Date(day.stepsAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}. Sync again or type the day's total to settle it.` : 'Sync from Apple Health or type the steps to settle this day.';
+    s1 = day.stepsFrom === 'whoop' ? `WHOOP has ${nf0.format(day.steps)} steps so far. It settles by itself once WHOOP closes the day.` : day.steps != null ? `Only ${nf0.format(day.steps)} steps were synced, at ${new Date(day.stepsAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}. Sync again or type the day's total to settle it.` : 'Sync from Apple Health or type the steps to settle this day.';
   } else { t1 = 'Settled in your ledger'; s1 = `${why} Change anything here and the ledger updates to match.`; }
   return `<section class="card verdict"><div class="eyebrow">Money</div><div class="t" style="margin-top:6px">${t1}</div>${show ? amts(v) : ''}<div class="s">${esc(s1.trim())}</div></section>`;
 }
 
 /** ‹ Today › day switcher, shared by Health and Diet & food. */
 function dayNav(d, minDate) {
-  const t = today();
+  const t = lifeToday();
   return `<div class="h-nav">
     <button class="icon-btn" data-act="h-shift" data-n="-1" aria-label="Previous day" ${minDate && d <= minDate ? 'disabled' : ''}>${I.back}</button>
     <div class="when"><b>${esc(fmtDay(d))}</b><span>${d === t ? 'so far' : C.parseDate(d).toLocaleDateString('en-IN', { weekday: 'long' })}</span></div>
@@ -1211,27 +1216,103 @@ function dayNav(d, minDate) {
   </div>`;
 }
 
+// ---------------------------------------------------------------- dashboard & WHOOP
+const whoopOn = (d) => !!(link?.token && link.since && d >= link.since);
+const settleWhen = () => (whoopOn(lifeToday()) ? 'once you’ve slept' : 'after midnight');
+const linkLine = () => (!link ? 'Get steps from WHOOP by themselves' : !link.token ? 'Needs connecting again' : link.whoop ? 'Connected · steps come from WHOOP' : 'Connected · WHOOP isn’t linked yet');
+/** After midnight but before you've slept: says which day you're in, with a way out if WHOOP hasn't noticed you woke up. */
+function lateNote(d) {
+  if (d !== lifeToday() || d === today()) return '';
+  const name = (x) => C.parseDate(x).toLocaleDateString('en-IN', { weekday: 'long' });
+  return `<div class="row" style="cursor:default;margin-bottom:12px"><div class="mid"><div class="t">Still ${name(d)} until you sleep</div><div class="s">Food and steps count for ${name(d)}.</div></div><button class="btn sm ghost" data-act="h-newday">I’ve slept</button></div>`;
+}
+let sendTimer = null, sending = false, pulling = false;
+function sendSoon() { if (!link?.token) return; clearTimeout(sendTimer); sendTimer = setTimeout(() => sendNow(), 1500); }
+function linkFailed(l, err) {
+  if (link !== l) return;
+  if (err.status === 401) link = { ...l, token: null }; else link.error = err.name === 'TimeoutError' || err instanceof TypeError ? 'Couldn’t reach your dashboard. It tries again by itself.' : err.message;
+  LK.saveLink(link);
+}
+async function sendNow(opts) {
+  clearTimeout(sendTimer); sendTimer = null;
+  const l = link; if (!l?.token) return;
+  if (sending) return sendSoon();
+  sending = true;
+  try { const n = await LK.send(l, LK.payload(state, lifeToday()), opts); if (link === l && n) { l.sentAt = Date.now(); delete l.error; LK.saveLink(l); } } catch (err) { linkFailed(l, err); }
+  sending = false;
+  if (link !== l) LK.saveLink(link); // disconnected or replaced while this was on its way
+}
+/** Fetches WHOOP's steps and which day you're in, then settles anything that finished. */
+async function refreshLink() {
+  const l = link; if (!l?.token || pulling) return;
+  pulling = true;
+  try {
+    const r = await LK.getSteps(l);
+    if (link === l) {
+      l.whoop = !!r.connected; l.at = Date.now(); delete l.error;
+      if (r.currentDay) { l.currentDay = r.currentDay; l.since ||= LK.firstDay(state, r.currentDay); }
+      const n = LK.applyWhoop(state, l, r.days, dayLock);
+      LK.saveLink(l);
+      if (n) S.save(state);
+      settleHealth();
+      if ((n || ui.day !== today() + lifeToday()) && !sheetStack.length) { if (ui.day !== today() + lifeToday()) ui.hday = null; render(); }
+      sendSoon();
+    }
+  } catch (err) { linkFailed(l, err); }
+  pulling = false;
+}
+function linkSheet() {
+  const time = (ms) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  if (link?.token) {
+    const sh = openSheet('Dashboard & WHOOP', `
+      <p class="lead" style="margin-top:0">${link.whoop ? 'Steps come from WHOOP by themselves, and your day ends when you sleep.' : 'Your dashboard is connected. Open it and tap Connect WHOOP to get your steps.'}</p>
+      <ul class="rule-list"><li><span class="e">↓</span><div>${link.at ? `Steps last checked ${esc(time(link.at))}` : 'Steps not checked yet'}${link.since ? `<br><span class="faint" style="font-size:13px">WHOOP counts from ${esc(fmtDay(link.since))}. Earlier days stay as they are.</span>` : ''}</div></li>
+      <li><span class="e">↑</span><div>${link.sentAt ? `Food and training last sent ${esc(time(link.sentAt))}` : 'Food and training not sent yet'}</div></li></ul>
+      ${link.error ? `<p class="faint" style="margin:10px 2px 0">${esc(link.error)}</p>` : ''}
+      <div class="btn-row"><button class="btn ghost" data-off>Disconnect</button><button class="btn accent" data-now>Check now</button></div>`);
+    sh.addEventListener('click', async (ev) => {
+      if (ev.target.closest('[data-now]')) { ev.target.closest('button').disabled = true; await refreshLink(); await sendNow(); closeAllSheets(); render(); if (link?.error || !link?.token) warn(link?.error || 'Connect your dashboard again'); else toast('Up to date'); }
+      if (ev.target.closest('[data-off]') && await ask('Disconnect the dashboard?', 'Steps stop coming from WHOOP and your day ends at midnight again. What you already sent stays on your dashboard.', 'Disconnect', true)) { link = null; LK.saveLink(null); closeAllSheets(); render(); toast('Disconnected'); }
+    });
+    return;
+  }
+  const sh = openSheet('Dashboard & WHOOP', `
+    <p class="lead" style="margin-top:0">On your dashboard, tap <b>Copy a code for Balance</b>. Then paste it here within 10 minutes.</p>
+    <div class="field"><label class="eyebrow" for="lk-code">Code from your dashboard</label><textarea class="input" id="lk-code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste it here"></textarea></div>
+    <p class="faint" style="font-size:12.5px;margin:10px 2px 0">Balance sends your food, water, weight and training to your dashboard. Your money, people and passcode stay on this device. Connect the device you log food on: only one can be connected at a time.</p>
+    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">Cancel</button><button class="btn accent" data-pair>Connect</button></div>`);
+  sh.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-pair]'); if (!b) return;
+    const got = LK.parsePair($('#lk-code', sh).value, { local: ['localhost', '127.0.0.1'].includes(location.hostname) });
+    if (!got) return warn('Copy the whole line from your dashboard and paste it here');
+    b.disabled = true; b.textContent = 'Connecting…';
+    try { link = await LK.pair(got); LK.saveLink(link); } catch (err) { b.disabled = false; b.textContent = 'Connect'; return warn(err.status ? err.message : 'Couldn’t reach your dashboard. Check your internet and try again.'); }
+    await refreshLink(); await sendNow();
+    closeAllSheets(); render(); toast(link?.whoop ? 'Connected. Steps now come from WHOOP' : 'Connected. Now link WHOOP on your dashboard');
+  });
+}
+
 // ---------------------------------------------------------------- Health app
 function healthView() {
   const h = state.health;
   if (!h.enabled) return healthIntro();
-  const t = today(), d = healthDay();
+  const t = lifeToday(), d = healthDay();
   const day = h.days[d] || { steps: null, meals: [] };
   const rules = day.rules || H.rulesFor(h, d);
   const v = H.verdict(day, rules);
   const stepPct = v.stepsKnown ? Math.min(1, v.steps / rules.stepGoal) : 0;
-  const waiting = H.waitingDays(h);
+  const waiting = H.waitingDays(h, lifeToday());
   const month = H.healthSummary(state, `${C.monthKey(t)}-01`, t);
   const limit = v.goal + rules.overMargin;
-  return `${dayNav(d, h.days[C.addDays(d, -1)] ? null : h.startDate)}
+  return `${dayNav(d, h.days[C.addDays(d, -1)] ? null : h.startDate)}${lateNote(d)}
   ${waiting.length && d === t ? `<button class="row" data-act="h-day" data-d="${waiting[0]}"><div class="ic" style="background:rgba(244,183,64,.14);color:var(--warn)">${I.watch}</div><div class="mid"><div class="t">${waiting.length === 1 ? `${esc(fmtDay(waiting[0]))} needs its steps` : `${waiting.length} days need their steps`}</div><div class="s">They settle once the day's count is in</div></div><span class="chev">${I.chev}</span></button>` : ''}
 
   <section class="card h-card">
-    <div class="head"><div class="eyebrow">${I.steps} Steps</div><span class="faint" style="font-size:12px">${day.stepsFrom === 'health' ? 'from Apple Health' : day.stepsFrom === 'typed' ? 'typed in' : ''}</span></div>
+    <div class="head"><div class="eyebrow">${I.steps} Steps</div><span class="faint" style="font-size:12px">${day.stepsFrom === 'whoop' ? 'from WHOOP' : day.stepsFrom === 'health' ? 'from Apple Health' : day.stepsFrom === 'typed' ? 'typed in' : ''}</span></div>
     <div class="h-big num">${v.stepsKnown ? nf0.format(v.steps) : '—'}<small>/ ${nf0.format(rules.stepGoal)}</small></div>
     <div class="meter ${v.stepsMet ? 'good' : stepPct < .5 && d !== t ? 'over' : ''}" style="margin-top:12px"><i style="width:${(stepPct * 100).toFixed(1)}%"></i></div>
     <div class="foot">${day.skip ? 'Skipped day: steps and food don’t count.' : day.injury ? 'Injury day: steps don’t count, and no money moves in or out.' : v.cheatDay ? `Cheat-meal day: −${rs(rules.penalty)} is already counted, so steps don’t count.` : v.stepsMet ? `Goal hit · <b class="pos">+${rs(rules.reward)}</b>` : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'Not synced yet'}</div>
-    ${day.skip || day.injury || v.cheatDay ? '' : `<div class="h-btns"><button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button><button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
+    ${day.skip || day.injury || v.cheatDay ? '' : `<div class="h-btns">${whoopOn(d) ? '' : `<button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button>`}<button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
   </section>
 
   <button class="row" data-act="open-app" data-app="food" data-day="${d}" style="margin-top:12px"><div class="ic">${I.food}</div>
@@ -1251,7 +1332,7 @@ function healthView() {
 function daysView() {
   const h = state.health;
   if (!h.enabled) return healthIntro();
-  const t = today();
+  const t = lifeToday();
   const hist = [];
   for (let x = C.addDays(t, -1); x >= h.startDate && hist.length < 60; x = C.addDays(x, -1)) hist.push(x);
   const all = H.healthSummary(state, h.startDate, t);
@@ -1268,7 +1349,7 @@ function daysView() {
     <div class="stat"><div class="eyebrow">Lost</div><div class="v neg">${money(all.lost)}</div></div>
     <div class="stat"><div class="eyebrow">Net</div><div class="v ${all.net < 0 ? 'neg' : 'pos'}">${money(all.net, { sign: true })}</div></div>
   </div>
-  ${hist.length ? `<div class="section-head"><h2>Past days</h2></div><div class="list">${hist.map(histRow).join('')}</div>` : '<div class="empty"><b>No finished days yet</b>Today settles after midnight.</div>'}`;
+  ${hist.length ? `<div class="section-head"><h2>Past days</h2></div><div class="list">${hist.map(histRow).join('')}</div>` : `<div class="empty"><b>No finished days yet</b>Today settles ${settleWhen()}.</div>`}`;
 }
 
 function rulesView() {
@@ -1276,21 +1357,22 @@ function rulesView() {
   const row = (act, icon, t, s) => `<button class="row wrap" data-act="${act}"><div class="ic">${I[icon]}</div><div class="mid"><div class="t">${t}</div><div class="s">${s}</div></div><span class="chev">${I.chev}</span></button>`;
   return `<div class="section-head" style="margin-top:4px"><h2>Setup</h2></div>
   ${h.enabled ? `<section class="card">${rulesList(h)}</section>` : ''}
-  <div class="list" style="margin-top:12px">${row('h-connect', 'watch', 'Connect Apple Watch', 'Send your steps from Apple Health with a Shortcut')}
+  <div class="list" style="margin-top:12px">${row('h-link', 'steps', 'Dashboard & WHOOP', linkLine())}
+  ${row('h-connect', 'watch', 'Connect Apple Watch', 'Send your steps from Apple Health with a Shortcut')}
   ${row(h.enabled ? 'h-rules' : 'h-setup', 'rupee', 'Goals & money', h.enabled ? `${nf0.format(h.stepGoal)} steps · ${kcal(h.calorieGoal)} · +${rs(h.reward)} / −${rs(h.penalty)}` : 'Off. Turn the rules on')}</div>`;
 }
 
 // ---------------------------------------------------------------- Diet & food app
 function foodView() {
   const h = state.health;
-  const t = today(), d = healthDay();
+  const t = lifeToday(), d = healthDay();
   const day = h.days[d] || { steps: null, meals: [] };
   const rules = day.rules || H.rulesFor(h, d);
   const v = H.verdict(day, rules);
   const limit = v.goal + rules.overMargin;
   const kcalPct = limit ? Math.min(1, v.kcal / limit) : 0;
   const meals = (day.meals || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  return `${dayNav(d, C.addDays(t, -90))}
+  return `${dayNav(d, C.addDays(t, -90))}${lateNote(d)}
   ${!h.profile ? `<section class="card install" style="margin-bottom:12px"><div class="ic-lock">${I.scale}</div><div><div class="t">Set your body & goal</div><div class="s">Get your calorie, protein, carbs and fat targets.</div></div><button class="btn sm accent" data-act="h-body" style="margin-left:auto">Set</button></section>` : ''}
   ${foodCard(d, day, rules, v, limit, kcalPct, meals)}
   ${d === t ? forecastCard() : ''}
@@ -1342,7 +1424,7 @@ function rulesSheet(first = false) {
     </div>
     <div class="field"><div class="eyebrow label">Money moves in</div><div class="opts">${[['upi', 'Bank · UPI'], ['cash', 'Cash']].map(([v, l]) => `<button class="opt ${r.method === v ? 'on' : ''}" data-rm="${v}">${l}</button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">Account</div><div class="opts">${state.accounts.map((a) => `<button class="opt ${r.accountId === a.id ? 'on' : ''}" data-ra="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>
-    <p class="faint" style="font-size:12.5px;margin:14px 2px 0">${first ? 'Rules start today. Each day settles into your ledger after midnight.' : 'Changes count from today. Days already settled keep the rules they had.'}</p>
+    <p class="faint" style="font-size:12.5px;margin:14px 2px 0">${first ? `Rules start today. Each day settles into your ledger ${settleWhen()}.` : 'Changes count from today. Days already settled keep the rules they had.'}</p>
     <div class="btn-row">${!first ? `<button class="btn ghost" data-off style="flex:0 0 auto;width:auto;padding:16px 18px">Turn off</button>` : ''}<button class="btn accent" data-save-rules>${first ? 'Start' : 'Save'}</button></div>`;
   const sh = openSheet(first ? 'Set up Health' : 'Goals & money', body());
   const el = $('.sheet-body', sh);
@@ -1362,9 +1444,9 @@ function rulesSheet(first = false) {
     if (TG()) h.autoGoal = r.calorieGoal === TG().target;
     if (h.plan?.apply && r.calorieGoal !== h.calorieGoal) { h.plan.apply = false; h.planSunday = null; planReleased = true; }
     Object.assign(h, { calorieGoal: r.calorieGoal, overMargin: r.overMargin, stepGoal: r.stepGoal, reward: r.reward, penalty: r.penalty, method: r.method, accountId: r.accountId });
-    if (!h.enabled) { h.enabled = true; h.startDate = h.startDate && !first ? h.startDate : today(); }
+    if (!h.enabled) { h.enabled = true; h.startDate = h.startDate && !first ? h.startDate : lifeToday(); }
     // today isn't settled yet, so it picks up the new rules too
-    if (h.days[today()]) delete h.days[today()].rules;
+    if (h.days[lifeToday()]) delete h.days[lifeToday()].rules;
     closeSheet();
     ui.tab = 'health'; history.replaceState(null, '', '#health');
     healthCommit(first ? 'Health is on. Today counts.' : planReleased ? 'Saved. The weight plan no longer sets your calorie goal' : 'Saved');
@@ -1398,7 +1480,7 @@ function stepsSheet(d, { note = '', value } = {}) {
 
 function foodSheet(d, meal) {
   const h = state.health;
-  const m = meal ? { ...meal } : { name: '', kcal: '', cheat: false, time: d === today() ? nowTime() : '13:00' };
+  const m = meal ? { ...meal } : { name: '', kcal: '', cheat: false, time: d === lifeToday() ? nowTime() : '13:00' };
   const freq = meal ? [] : H.frequentFoods(h);
   const rules = h.days[d]?.rules || H.rulesFor(h, d);
   const before = H.caloriesOf(h.days[d]) - (meal ? Number(meal.kcal) || 0 : 0);
@@ -1482,13 +1564,19 @@ document.addEventListener('click', (ev) => {
     case 'h-rules': rulesSheet(el.dataset.first === '1'); break;
     case 'h-setup': if (state.health.profile) rulesSheet(true); else profileSheet(true); break;
     case 'h-connect': connectSheet(); break;
-    case 'h-shift': { const n = C.addDays(healthDay(), Number(el.dataset.n)); ui.hday = n >= today() ? null : n; ui.fresh = false; render(); break; }
+    case 'h-link': linkSheet(); break;
+    case 'h-newday': {
+      link.started = today(); LK.saveLink(link); catchUp(); render();
+      toast(`${C.parseDate(today()).toLocaleDateString('en-IN', { weekday: 'long' })} started`, { label: 'Undo', run: () => { delete link.started; LK.saveLink(link); catchUp(); render(); } });
+      break;
+    }
+    case 'h-shift': { const n = C.addDays(healthDay(), Number(el.dataset.n)); ui.hday = n >= lifeToday() ? null : n; ui.fresh = false; render(); break; }
     case 'h-day': openHealthDay(d); break;
     case 'h-paste': pasteSteps(d); break;
     case 'h-steps': stepsSheet(d); break;
     case 'h-injury': {
       const on = !state.health.days[d]?.injury; const r0 = state.health.days[d]?.rules || H.rulesFor(state.health, d); const cut = r0.injuryCut ?? 500;
-      const when = d === today() ? 'today' : `on ${fmtDay(d)}`;
+      const when = d === lifeToday() ? 'today' : `on ${fmtDay(d)}`;
       ask(on ? `Injured ${when}?` : `Not injured ${when}?`,
         on ? `Steps don't count and no money moves in or out for this day. Its calorie goal drops ${nf0.format(cut)} kcal, to ${kcal(Math.max(0, r0.calorieGoal - cut))}. Any money it already settled comes back out of your ledger.` : 'Its steps and food count again, with the usual calorie goal.',
         on ? 'Injury day' : 'Count it', false).then((yes) => {
@@ -1567,7 +1655,7 @@ function foodCard(d, day, rules, v, limit, kcalPct, meals) {
     <div class="foot">${!state.health.enabled ? `Goal ${kcal(v.goal)}` : day?.skip ? 'Skipped day: food doesn’t count.' : v.injured ? `Injury day: goal ${nf0.format(rules.injuryCut ?? 500)} kcal lower, no money in or out.` : v.cheat ? `Cheat meal logged · <b class="neg">−${rs(rules.penalty)}</b>` : v.overByCalories ? `${kcal(v.over)} over your goal · <b class="neg">−${rs(rules.penalty)}</b>` : `${kcal(Math.max(0, limit - v.kcal))} left before the ${kcal(limit)} limit`}</div>
     ${macroBars(t, tg)}
     ${tg ? `<button class="link" data-act="h-breakdown" data-d="${d}" style="margin-top:10px;font-size:13px">Full breakdown</button>` : `<button class="link" data-act="h-body" style="margin-top:10px;font-size:13px">Set your body & goal for protein, carbs and fat targets</button>`}
-    ${state.health.enabled && d >= (state.health.startDate || d) && !day?.skip ? `<div class="check ${v.injured ? 'on' : ''}" data-act="h-injury" data-d="${d}" style="margin-top:12px"><span class="box">${v.injured ? I.check : ''}</span><div><div class="t">Injured ${d === today() ? 'today' : 'this day'}</div><div class="s">Calorie goal −${nf0.format(rules.injuryCut ?? 500)} kcal. Steps don’t count, no money in or out.</div></div></div>` : ''}
+    ${state.health.enabled && d >= (state.health.startDate || d) && !day?.skip ? `<div class="check ${v.injured ? 'on' : ''}" data-act="h-injury" data-d="${d}" style="margin-top:12px"><span class="box">${v.injured ? I.check : ''}</span><div><div class="t">Injured ${d === lifeToday() ? 'today' : 'this day'}</div><div class="s">Calorie goal −${nf0.format(rules.injuryCut ?? 500)} kcal. Steps don’t count, no money in or out.</div></div></div>` : ''}
     <div class="qas">${quick('h-scan', I.barcode, 'Scan')}${quick('h-label', I.camera, 'Label')}${quick('h-recipes', I.bowl, 'Meal')}${quick('h-food', I.plus, 'Food')}</div>
     ${meals.length ? `<div class="list" style="margin-top:12px">${meals.map((m) => `<button class="row" data-act="h-meal" data-d="${d}" data-id="${m.id}"><div class="ic ${m.cheat ? 'out' : ''}">${m.cheat ? '🍕' : m.src === 'scanned' ? '▥' : m.src === 'recipe' ? '🥘' : '🍽️'}</div><div class="mid"><div class="t">${esc(m.name)}${m.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${esc([m.amount, fmtTime(m.time), m.p != null ? `P ${g1(m.p)} · C ${g1(m.c)} · F ${g1(m.f)}` : ''].filter(Boolean).join(' · '))}</div></div><div class="amt">${kcal(m.kcal)}</div></button>`).join('')}</div>` : ''}
   </section>`;
@@ -1585,7 +1673,7 @@ function waterCard(d) {
 
 function weightCard() {
   const w = state.health.weights.slice().sort((a, b) => a.date.localeCompare(b.date));
-  const last = w.at(-1); const trend = N.weightTrend(w, today());
+  const last = w.at(-1); const trend = N.weightTrend(w, lifeToday());
   const spark = ''; // the chart is in the Progress card now
   return `<section class="card h-card">
     <div class="head"><div class="eyebrow">${I.scale} Weight</div><span class="faint" style="font-size:12px">${w.length} weigh-in${w.length === 1 ? '' : 's'}</span></div>
@@ -1605,7 +1693,7 @@ function startWeight() {
   return w ? { kg: w.kg, date: w.date, auto: true } : null;
 }
 function startSheet() {
-  const h = state.health, t = today(); const st = startWeight();
+  const h = state.health, t = lifeToday(); const st = startWeight();
   const sh = openSheet('Starting weight', `
     <p class="lead" style="margin-top:0">Where you started. Your progress, how much you've lost and the chart all count from here.</p>
     <div class="opts" style="margin-top:6px">
@@ -1625,7 +1713,7 @@ function startSheet() {
 }
 
 function progressCard() {
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const st = startWeight();
   const head = `<div class="head"><div class="eyebrow">${I.scale} Progress</div>${st ? '<button class="link" data-act="h-start">Starting weight</button>' : ''}</div>`;
   if (!st) return `<section class="card h-card progress-card">${head}
@@ -1662,7 +1750,7 @@ function progressCard() {
 
 /** Calories in & out: what you ate and the total you burned (e.g. Whoop), day by day, and what they add up to. */
 function energyCard() {
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const wk = N.energySummary(h.days, C.addDays(t, -7), C.addDays(t, -1));
   const st = startWeight();
   const since = st ? N.energySummary(h.days, st.date, C.addDays(t, -1)) : null;
@@ -1686,7 +1774,7 @@ function energyCard() {
   </section>`;
 }
 function energySheet(d0) {
-  const h = state.health, t = today(); let d = d0 && d0 <= t ? d0 : t;
+  const h = state.health, t = lifeToday(); let d = d0 && d0 <= t ? d0 : t;
   const body = () => {
     const day = h.days[d]; const logged = H.caloriesOf(day);
     return `<div class="field" style="margin-top:0"><label class="eyebrow" for="en-d">Day</label><input class="input num" type="date" id="en-d" value="${d}" max="${t}" style="margin-top:8px"></div>
@@ -1734,7 +1822,7 @@ function energySheet(d0) {
 const goalKg = () => { const h = state.health; return h.plan?.targetKg > 0 ? h.plan.targetKg : h.goalKg > 0 ? h.goalKg : null; };
 /** What you burn on a usual day: your Whoop average, else the weight plan's burn, else the Body & goal estimate. */
 function usualBurn() {
-  const h = state.health; const a = N.recentTotalBurn(h.days, today());
+  const h = state.health; const a = N.recentTotalBurn(h.days, lifeToday());
   if (a) return { kcal: a.kcal, src: `your Whoop average over ${a.n} day${a.n === 1 ? '' : 's'}`, own: true };
   const r = planNow(); if (r?.ok && r.burn) return { kcal: Math.round(r.burn), src: 'an estimate from your weight plan' };
   const tg = TG(); if (tg?.maintenance) return { kcal: Math.round(tg.maintenance), src: 'an estimate from your body & goal' };
@@ -1743,11 +1831,11 @@ function usualBurn() {
 const nowWeight = () => { const h = state.health; return h.weights.length ? latestWeight() : startWeight()?.kg || h.profile?.weightKg || null; };
 const daySpan = (a, b) => Math.round((C.parseDate(b) - C.parseDate(a)) / 864e5);
 const inTime = (days) => (days < 14 ? `${days} day${days === 1 ? '' : 's'}` : `${Math.round(days / 7)} weeks`);
-const shortDate = (d) => C.parseDate(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) });
+const shortDate = (d) => C.parseDate(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(d.slice(0, 4) === lifeToday().slice(0, 4) ? {} : { year: 'numeric' }) });
 const perWeek = (net) => { const k = Math.abs(Math.round((net * 7 / 7700) * 100) / 100); return net > 0 ? `−${k} kg a week` : net < 0 ? `+${k} kg a week` : 'no change'; };
 
 function forecastCard() {
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const target = h.calorieGoal, goal = goalKg(), st = startWeight(), B = usualBurn(), nowKg = nowWeight();
   const head = `<div class="head"><div class="eyebrow">${I.scale} Goal forecast</div><button class="link" data-act="h-goal">Change</button></div>`;
   const cells = `<div class="fc-top">
@@ -1798,7 +1886,7 @@ function forecastCard() {
 
 /** Change the daily calorie target and the goal weight, with a live forecast. */
 function goalSheet() {
-  const h = state.health, t = today(); const B = usualBurn(); const knowNow = !!nowWeight();
+  const h = state.health, t = lifeToday(); const B = usualBurn(); const knowNow = !!nowWeight();
   const box = (id, label, value, unit, hint, mode = 'numeric') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box" style="margin-top:8px"><input id="${id}" class="num" inputmode="${mode}" value="${value ?? ''}" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">${unit}</span></div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
   const sh = openSheet('Target & goal', `<div style="margin-top:-14px"></div>
     ${box('gs-kcal', 'Daily calorie target', h.calorieGoal, 'kcal', h.plan?.apply ? 'Your weight plan sets this now. Changing it here unlinks the plan.' : `Also the limit for the overeating rule (+${nf0.format(h.overMargin)} kcal).`)}
@@ -1845,7 +1933,7 @@ function goalSheet() {
 // ---------------------------------------------------------------- edit past weigh-ins
 /** After a weigh-in is changed or deleted: the latest weigh-in becomes the profile weight, and targets follow, like logging one. */
 function weightsChanged(msg) {
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const last = h.weights.slice().sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   if (last && h.profile) { h.profile.weightKg = last.kg; const tg = TG(); if (h.autoGoal !== false && tg) { h.calorieGoal = tg.target; if (h.days[t]) delete h.days[t].rules; } }
   if (syncPlanGoal() && h.days[t]) delete h.days[t].rules;
@@ -1866,7 +1954,7 @@ function weightsSheet() {
   sh.addEventListener('click', (ev) => { const b = ev.target.closest('[data-wedit]'); if (b) weightEditSheet(b.dataset.wedit, redraw); });
 }
 function weightEditSheet(date, onDone) {
-  const h = state.health, t = today();
+  const h = state.health, t = lifeToday();
   const entry = h.weights.find((x) => x.date === date); if (!entry) return;
   const sh = openSheet('Edit weigh-in', `
     <div class="field" style="margin-top:0"><label class="eyebrow" for="we-kg">Weight</label><div class="amount-box" style="margin-top:8px"><input id="we-kg" class="num" inputmode="decimal" value="${entry.kg}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">kg</span></div></div>
@@ -1896,18 +1984,18 @@ const latestWeight = () => { const h = state.health; const w = h.weights.slice()
 function planNow() {
   const h = state.health, pl = h.plan;
   if (!pl || !h.profile) return null;
-  const common = { profile: h.profile, currentKg: latestWeight(), targetKg: pl.targetKg, today: today(), exerciseKcal: pl.exerciseKcal, exerciseDays: pl.exerciseDays, sundayKcal: pl.sundayKcal, restingKcal: pl.restingKcal };
+  const common = { profile: h.profile, currentKg: latestWeight(), targetKg: pl.targetKg, today: lifeToday(), exerciseKcal: pl.exerciseKcal, exerciseDays: pl.exerciseDays, sundayKcal: pl.sundayKcal, restingKcal: pl.restingKcal };
   return pl.mode === 'eta' ? N.weightEta({ ...common, eatKcal: pl.eatKcal, ...totalBurnFor(pl.totalKcal) }) : N.weightPlan({ ...common, targetDate: pl.targetDate });
 }
 /** Total daily burn for "When will I get there?": what you typed, else the 7-day average from Whoop, else nothing (estimate). */
 function totalBurnFor(typed) {
   if (Number(typed) > 0) return { totalKcal: Number(typed), totalSource: 'typed' };
-  const a = N.recentTotalBurn(state.health.days, today());
+  const a = N.recentTotalBurn(state.health.days, lifeToday());
   return a ? { totalKcal: a.kcal, totalSource: `avg${a.n}` } : {};
 }
 /** What you've actually been eating: the average of the last 7 finished days with food logged (2 or more days). */
 function recentIntake() {
-  const h = state.health, t = today(), xs = [];
+  const h = state.health, t = lifeToday(), xs = [];
   for (let i = 1; i <= 7; i++) { const k = H.caloriesOf(h.days[C.addDays(t, -i)]); if (k > 0) xs.push(k); }
   return xs.length >= 2 ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
 }
@@ -1920,7 +2008,7 @@ function syncPlanGoal() {
   const sun = r.sunday !== r.weekday ? r.sunday : null;
   if (h.calorieGoal === r.weekday && h.autoGoal === false && h.planSunday === sun) return false;
   h.calorieGoal = r.weekday; h.autoGoal = false; h.planSunday = sun;
-  if (h.days[today()]) delete h.days[today()].rules; // today isn't settled yet, so it follows the new goal
+  if (h.days[lifeToday()]) delete h.days[lifeToday()].rules; // today isn't settled yet, so it follows the new goal
   return true;
 }
 /** Hand the calorie goal back to the body target. */
@@ -1990,7 +2078,7 @@ function planCard() {
   const r = planNow();
   const eta = pl.mode === 'eta';
   const end = eta ? (r?.ok && r.date ? r.date : null) : pl.targetDate;
-  const pr = N.planProgress({ ...pl, targetDate: end || C.addDays(pl.startDate, 365) }, h.weights, today());
+  const pr = N.planProgress({ ...pl, targetDate: end || C.addDays(pl.startDate, 365) }, h.weights, lifeToday());
   const say = eta ? '' : pr.status === 'on' ? 'On track with this plan' : pr.status === 'ahead' ? `${Math.abs(pr.off)} kg ahead of this plan` : `${Math.abs(pr.off)} kg behind this plan. Today's number already makes up for it`;
   const when = eta ? (end ? `around ${esc(fmtDay(end))}` : '') : `by ${esc(fmtDay(pl.targetDate))}`;
   const result = !r ? '' : !r.ok && r.why === 'date' ? '<p class="faint" style="margin:14px 2px 0">Your target date has passed. Tap Edit to set a new one.</p>'
@@ -2005,7 +2093,7 @@ function planCard() {
 const r1 = (x) => Math.round(x * 10) / 10;
 
 function planSheet() {
-  const h = state.health, old = h.plan, t = today();
+  const h = state.health, old = h.plan, t = lifeToday();
   const avg = recentIntake();
   const whoopAvg = N.recentTotalBurn(h.days, t);
   const est = N.targets({ ...h.profile, weightKg: latestWeight() || h.profile.weightKg, activity: 'sedentary', goal: 'maintain', pace: 0 });
@@ -2142,7 +2230,7 @@ function profileSheet(first = false) {
     if (!(prof.heightCm >= 100 && prof.heightCm <= 250)) return warn('Height in cm, like 170');
     if (!(prof.weightKg >= 25 && prof.weightKg <= 300)) return warn('Weight in kg, like 70');
     h.profile = prof;
-    const t = today(); const ex = h.weights.find((w) => w.date === t);
+    const t = lifeToday(); const ex = h.weights.find((w) => w.date === t);
     if (!lastW || lastW.kg !== prof.weightKg) { if (ex) ex.kg = prof.weightKg; else h.weights.push({ date: t, kg: prof.weightKg }); }
     const tg = TG();
     if (h.autoGoal !== false && tg) { h.calorieGoal = tg.target; if (h.days[t]) delete h.days[t].rules; }
@@ -2226,7 +2314,7 @@ function scaleItem(it, f) {
 function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
   const perGram = !!food.serving?.g;
   const startG = existing ? (existing.servings != null ? null : existing.g ?? null) : (['scanned', 'label'].includes(food.source) ? food.usualG || food.serving.g : null);
-  const a = { useG: perGram && startG != null, g: startG ?? food.serving?.g ?? 100, servings: existing?.servings ?? 1, cheat: !!existing?.cheat, time: existing?.time || (day === today() ? nowTime() : '13:00') };
+  const a = { useG: perGram && startG != null, g: startG ?? food.serving?.g ?? 100, servings: existing?.servings ?? 1, cheat: !!existing?.cheat, time: existing?.time || (day === lifeToday() ? nowTime() : '13:00') };
   const unit = food.unit || 'g';
   const amount = () => (a.useG ? { g: a.g } : { servings: a.servings });
   // Advanced (saved meals): change how much of each ingredient went in this time. The saved meal stays as it is.
@@ -2467,8 +2555,8 @@ document.addEventListener('click', (ev) => {
     case 'h-plan': planSheet(); break;
     case 'h-new-meal': recipeSheet(); break;
     case 'h-edit-meal': recipeSheet(state.health.recipes.find((x) => x.id === el.dataset.id)); break;
-    case 'h-log-meal': { const r = state.health.recipes.find((x) => x.id === el.dataset.id); if (r) amountSheet(recipeFood(r), { day: today() }); break; }
-    case 'h-log-food': { const f = state.health.foods.find((x) => x.id === el.dataset.id); if (f) amountSheet(f, { day: today() }); break; }
+    case 'h-log-meal': { const r = state.health.recipes.find((x) => x.id === el.dataset.id); if (r) amountSheet(recipeFood(r), { day: lifeToday() }); break; }
+    case 'h-log-food': { const f = state.health.foods.find((x) => x.id === el.dataset.id); if (f) amountSheet(f, { day: lifeToday() }); break; }
     case 'h-del-food': {
       const f = state.health.foods.find((x) => x.id === el.dataset.id);
       ask(`Delete ${f.name}?`, 'Days you already logged it keep their calories.', 'Delete', true).then((yes) => { if (yes) { state.health.foods = state.health.foods.filter((x) => x.id !== f.id); S.save(state); render(); toast('Deleted'); } });
@@ -2485,13 +2573,13 @@ document.addEventListener('click', (ev) => {
     }
     case 'h-weights': weightsSheet(); break;
     case 'h-start': startSheet(); break;
-    case 'h-energy': energySheet(el.dataset.d || today()); break;
+    case 'h-energy': energySheet(el.dataset.d || lifeToday()); break;
     case 'h-goal': goalSheet(); break;
-    case 'h-food-quick': foodSheet(el.dataset.d || today()); break;
+    case 'h-food-quick': foodSheet(el.dataset.d || lifeToday()); break;
     case 'h-weigh': {
       const kg = Number(($('#h-wkg')?.value || '').replace(',', '.'));
       if (!(kg >= 25 && kg <= 300)) { warn('Enter your weight in kg'); break; }
-      const h = state.health; const t = today(); const ex = h.weights.find((x) => x.date === t);
+      const h = state.health; const t = lifeToday(); const ex = h.weights.find((x) => x.date === t);
       if (ex) ex.kg = kg; else h.weights.push({ date: t, kg });
       if (h.profile) { h.profile.weightKg = kg; const tg = TG(); if (h.autoGoal !== false && tg) { h.calorieGoal = tg.target; if (h.days[t]) delete h.days[t].rules; } }
       if (syncPlanGoal() && h.days[t]) delete h.days[t].rules;
@@ -2506,14 +2594,14 @@ document.addEventListener('click', (ev) => {
 // weight × reps × sets for every exercise, Present / Absent for each day, and progress per exercise.
 // An injury day (marked in Health or Diet & food, or here) means no training: the day shows no workout.
 const TR = () => state.training;
-const trainDay = () => ui.tday || today();
+const trainDay = () => ui.tday || lifeToday();
 const exOf = (id) => E.exerciseById(id, TR().custom);
 const bodyKg = () => latestWeight() || 70;
 const STATUS = { present: ['Present', 'pos'], absent: ['Absent', 'neg'], injury: ['Injury', 'warn'], rest: ['Rest', ''], unmarked: ['Not marked', ''], planned: ['Planned', ''], before: ['Before you started', ''] };
 const tBtnRow = (html) => `<div class="h-btns">${html}</div>`;
 
 function trainView() {
-  const t = TR(), d = trainDay(), now = today();
+  const t = TR(), d = trainDay(), now = lifeToday();
   if (!t.since) { t.since = now; S.save(state); } // attendance counts from the first time you open Training
   const pd = T.planFor(t, d), st = T.dayStatus(t, state.health.days[d], d, now), s = t.sessions[d];
   const nav = `<div class="h-nav">
@@ -2572,7 +2660,7 @@ function exCard(item, i, d) {
 }
 
 function tplanView() {
-  const t = TR(), now = today(), wd = T.weekday(now);
+  const t = TR(), now = lifeToday(), wd = T.weekday(now);
   const rows = T.DAYS.map(([w, name]) => { const pd = t.plan[w] || { focus: [], exercises: [] };
     return `<button class="row ${w === wd ? 'today' : ''}" data-act="t-planday" data-w="${w}"><div class="ic t-dayic">${name.slice(0, 3)}</div>
       <div class="mid"><div class="t">${esc(name)}${w === wd ? ' <span class="tag ok">today</span>' : ''}</div><div class="s">${esc(T.focusLabel(pd))}${T.isRest(pd) ? '' : ` · ${pd.exercises.length} exercises`}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
@@ -2583,7 +2671,7 @@ function tplanView() {
 }
 
 function thistView() {
-  const t = TR(), now = today(), hd = state.health.days, ws = T.weekStart(now);
+  const t = TR(), now = lifeToday(), hd = state.health.days, ws = T.weekStart(now);
   const week = Array.from({ length: 7 }, (_, k) => T.addDay(ws, k)).map((d, k) => { const st = T.dayStatus(t, hd[d], d, now);
     return `<button class="t-pill ${st} ${d === now ? 'now' : ''}" data-act="t-open" data-d="${d}" aria-label="${esc(fmtDay(d))}: ${STATUS[st][0]}"><b>${'MTWTFSS'[k]}</b><i>${st === 'present' ? '✓' : st === 'absent' ? '✗' : st === 'injury' ? '🩹' : st === 'rest' ? '–' : '·'}</i></button>`; }).join('');
   const m0 = `${C.monthKey(now)}-01`, ms = T.attendanceSummary(t, hd, m0, now, now);
@@ -2685,8 +2773,8 @@ document.addEventListener('click', async (ev) => {
   const t = TR(), d = el.dataset.d || trainDay(), s = t.sessions[trainDay()];
   const i = Number(el.dataset.i), j = Number(el.dataset.s);
   switch (el.dataset.act) {
-    case 't-shift': { const n = C.addDays(trainDay(), Number(el.dataset.n)); ui.tday = n === today() ? null : n; render(); break; }
-    case 't-open': closeAllSheets(); ui.tday = d === today() ? null : d; if (ui.tab !== 'train') openTab('train'); else { render(); window.scrollTo(0, 0); } break;
+    case 't-shift': { const n = C.addDays(trainDay(), Number(el.dataset.n)); ui.tday = n === lifeToday() ? null : n; render(); break; }
+    case 't-open': closeAllSheets(); ui.tday = d === lifeToday() ? null : d; if (ui.tab !== 'train') openTab('train'); else { render(); window.scrollTo(0, 0); } break;
     case 't-start': { if (!ensureSession(trainDay(), { empty: !!el.dataset.empty })) break; commit('Workout started'); break; }
     case 't-add': pickExercise((id) => { const ses = ensureSession(trainDay(), { empty: true }); if (!ses) return; ses.items.push(T.newItem(t, id, trainDay())); commit(`${exOf(id)?.name} added`); }); break;
     case 't-addset': { const it = s?.items[i]; if (!it) break; const prev = it.sets.at(-1); it.sets.push({ kg: prev?.kg ?? null, reps: prev?.reps ?? null, sec: prev?.sec ?? null, done: false }); S.save(state); render(); break; }
@@ -2794,7 +2882,7 @@ document.addEventListener('click', async (ev) => {
   const inSheet = !!el.closest('.sheet');
   switch (act) {
     case 'tab': openTab(el.dataset.tab); break;
-    case 'open-app': { const day = el.dataset.day; openTab(APPS[el.dataset.app].tabs[0][0], { push: !ui.tab }); if (day && day !== today()) { ui.hday = day; render(); } break; }
+    case 'open-app': { const day = el.dataset.day; openTab(APPS[el.dataset.app].tabs[0][0], { push: !ui.tab }); if (day && day !== lifeToday()) { ui.hday = day; render(); } break; }
     case 'go-apps': goApps(); break;
     case 'open-settings': openTab('settings', { push: !ui.tab }); break;
     case 'goto-ledger': ui.period = 'month'; ui.filter = el.dataset.filter; openTab('ledger'); break;
@@ -2889,6 +2977,7 @@ addEventListener('popstate', followHash);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     ui.hiddenAt = Date.now();
+    if (sendTimer) sendNow({ leaving: true }); // logged something and left straight away
     // "Lock immediately": put the lock up as the app leaves, so the app switcher never shows your numbers
     if (state.settings.pinHash && Number(state.settings.lockAfter) === 0) { ui.locked = true; renderLock(); }
     return;
@@ -2909,8 +2998,9 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
 function catchUp() {
   postRecurring();
   settleHealth();
+  refreshLink();
   if (syncPlanGoal()) { S.save(state); if (!sheetStack.length) render(); } // a new day, a new share of the plan
-  if (ui.day !== today() && !sheetStack.length) { ui.hday = null; render(); }
+  if (ui.day !== today() + lifeToday() && !sheetStack.length) { ui.hday = null; render(); }
 }
 function postRecurring({ boot = false } = {}) {
   const due = C.dueRecurring(state);
@@ -2979,6 +3069,8 @@ if (syncPlanGoal()) S.save(state);
 render();
 checkPendingPay();
 scheduleMidnight();
+refreshLink();
+setInterval(() => { if (!document.hidden) refreshLink(); }, 5 * 60 * 1000);
 // ================================================================ updates
 // A home-screen app on iPhone usually resumes from memory instead of reloading, so it would
 // never notice a new version. Check whenever it comes to the front, and reload into the new
