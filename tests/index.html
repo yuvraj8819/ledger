@@ -867,6 +867,9 @@ test('link: the dashboard gets food and training, never money', () => {
   for (const x of ['77777', 'secret', 'hash', 'Aman']) eq(txt.includes(x), false, x);
   const c = LK.changed(p, {}); eq(Object.keys(c.days), ['2026-12-21']); eq(LK.changed(p, c.marks).days, {}); eq(LK.changed({}, c.marks).days, { '2026-12-21': {} });
 });
+test('link: the weekly gym plan goes with exercise names', () => {
+  const p = LK.planPayload(T.defaultTraining()); eq(Object.keys(p).length, 7); eq([p[0].rest, p[1].label, p[1].rest], [true, 'Chest & Triceps', false]); eq(p[1].exercises.length > 2 && p[1].exercises.every((e) => e.name && e.muscle), true);
+});
 test('link: reads the copied code, with or without the dash, and refuses other sites', () => {
   eq(LK.parsePair('https://health.abc.workers.dev ABCDE-FGH23'), { url: 'https://health.abc.workers.dev', code: 'ABCDEFGH23' });
   eq(LK.parsePair('health.abc.workers.dev\nabcdefgh23').code, 'ABCDEFGH23');

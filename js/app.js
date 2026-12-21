@@ -1238,7 +1238,7 @@ async function sendNow(opts) {
   const l = link; if (!l?.token) return;
   if (sending) return sendSoon();
   sending = true;
-  try { const n = await LK.send(l, LK.payload(state, lifeToday()), opts); if (link === l && n) { l.sentAt = Date.now(); delete l.error; LK.saveLink(l); } } catch (err) { linkFailed(l, err); }
+  try { const n = await LK.send(l, LK.payload(state, lifeToday()), { ...opts, plan: LK.planPayload(state.training) }); if (link === l && n) { l.sentAt = Date.now(); delete l.error; LK.saveLink(l); } } catch (err) { linkFailed(l, err); }
   sending = false;
   if (link !== l) LK.saveLink(link); // disconnected or replaced while this was on its way
 }

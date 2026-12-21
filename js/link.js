@@ -90,6 +90,12 @@ export function payload(state, today) {
   return out;
 }
 
+/** Your weekly gym plan, by weekday (0 = Sunday), for the dashboard's "next lift". */
+export function planPayload(t) {
+  return Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((w) => { const p = t.plan?.[w] || { focus: [], exercises: [] };
+    return [w, { label: T.focusLabel(p), rest: T.isRest(p), exercises: p.exercises.map((id) => exerciseById(id, t.custom)).filter(Boolean).map((e) => ({ name: e.name, muscle: e.muscle })) }]; }));
+}
+
 const print = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length.toString(36); };
 /** Days that changed since they were last sent. A day you emptied goes as {}. */
 export function changed(all, sent = {}) {
@@ -110,12 +116,16 @@ async function call(link, path, method = 'GET', data, opts = {}) {
 export async function pair({ url, code }) { const { token } = await call({ url }, 'pair', 'POST', { code }); return { url, token, since: null, currentDay: null, sent: {} }; }
 export const getSteps = (link) => call(link, 'steps');
 /** Sends changed days, 100 at a time, noting each batch as it lands so a dropped connection never loses its place. */
-export async function send(link, all, { leaving = false } = {}) {
+export async function send(link, all, { leaving = false, plan = null } = {}) {
   const { days, marks } = changed(all, link.sent), list = Object.keys(days);
   for (let i = 0; i < list.length; i += 100) {
     const part = list.slice(i, i + 100), data = { days: Object.fromEntries(part.map((d) => [d, days[d]])) };
     await call(link, 'days', 'PUT', data, leaving && JSON.stringify(data).length < 60000 ? { keepalive: true } : {});
     link.sent = { ...link.sent, ...Object.fromEntries(part.map((d) => [d, marks[d]])) }; saveLink(link);
   }
-  return list.length;
+  // the plan goes last, so a plan that won't send can never hold up your food
+  const planMark = plan && !leaving && print(JSON.stringify(plan));
+  if (!planMark || link.sentPlan === planMark) return list.length;
+  await call(link, 'plan', 'PUT', { plan }); link.sentPlan = planMark; saveLink(link);
+  return list.length + 1;
 }
