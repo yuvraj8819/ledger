@@ -1,10 +1,10 @@
 // Keeps Balance on the phone so it opens at once, with or without internet. Bump VERSION when files change.
-const VERSION = 'ledger-3.0.0';
+const VERSION = 'ledger-3.1.0';
 const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/calc.js', './js/store.js', './js/health.js', './js/training.js', './js/link.js', './js/exercises.js', './js/nutrition.js', './js/weightchart.js', './js/foods.js', './js/foods_more.js', './js/foods_pantry.js', './js/foods_amul.js', './js/foods_restaurant.js', './js/foods_menus.js', './js/foods_official.js', './js/scan.js', './js/icons.js', './js/sfx.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 const PATHS = new Map(FILES.map((f) => [new URL(f, location.href).pathname, f]));
-// The background photo and the font never change, so they're kept across versions.
-const LOOK = 'balance-look-1';
-const LOOK_HOSTS = ['images.unsplash.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+// The font never changes, so it's kept across versions.
+const LOOK = 'balance-look-2';
+const LOOK_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 // A new version is only used once every one of its files has arrived. GitHub Pages can hand out a mix of old and new
 // files for a few minutes after an update, so the one that carries the version number is checked too.

@@ -107,7 +107,7 @@ function rs(p, { sign = false } = {}) {
   const pre = p < 0 ? '−' : sign && p > 0 ? '+' : '';
   return `${pre}₹${body}`;
 }
-/** Money that blurs in privacy mode. */
+/** Money, drawn as dots when amounts are hidden. */
 const money = (p, opts) => `<span class="num money">${rs(p, opts)}</span>`;
 const byId = (list, id) => list.find((x) => x.id === id);
 const howMuch = (a) => (a || '').replace(/^1 × /, '').replace(/ × 1 /, ' ');
@@ -283,7 +283,7 @@ function render() {
   X.setEnabled(s.sound !== false);
   X.setPlayOnSilent(s.soundSilent === true); // off unless chosen: it pauses Spotify
   document.body.classList.toggle('privacy', !!s.hideAmounts);
-  $('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#dfe6ee' : '#0d1420');
+  $('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#f2f3f5' : '#000000');
   const app = $('#app');
   if (!s.onboarded) { app.innerHTML = welcomeView(); app.dataset.tab = ''; $('#chrome').innerHTML = ''; return; }
   const views = { home: homeView, ledger: ledgerView, accounts: accountsView, pay: payView, settings: settingsView,
@@ -319,7 +319,7 @@ function appsView() {
     ${bar != null ? `<div class="app-bar"><i style="width:${bar}%"></i></div>` : ''}</button>`;
   return card('ledger', I.wallet, `<span class="money">${rs(b.total)}</span>`, safe.left < 0 ? `${money(-safe.left)} over today’s limit` : `${money(safe.left)} safe to spend today`)
     + card('health', I.steps, h.enabled ? `${v.stepsKnown ? nf0.format(v.steps) : '—'}<small> of ${nf0.format(h.stepGoal)} steps</small>` : 'Not set up',
-      !h.enabled ? `Earn ${rs(h.reward)} for ${nf0.format(h.stepGoal)} steps a day` : waiting.length ? `${esc(fmtDay(waiting[0]))} is waiting for its steps` : td.injury ? 'Injury day, no money moves' : v.net ? `${rs(v.net, { sign: true })} if today ended now` : 'No money moves yet', h.enabled ? pct(v.steps || 0, h.stepGoal) : null)
+      !h.enabled ? `Earn ${rs(h.reward)} for ${nf0.format(h.stepGoal)} steps a day` : waiting.length ? `${esc(fmtDay(waiting[0]))} is waiting for its steps` : td.injury ? (v.reward ? `Injury day, ${rs(v.reward, { sign: true })}` : 'Injury day, no money moves') : v.net ? `${rs(v.net, { sign: true })} if today ended now` : 'No money moves yet', h.enabled ? pct(v.steps || 0, h.stepGoal) : null)
     + card('food', I.food, `${nf0.format(Math.abs(goalNow - eaten))}<small> kcal ${over ? 'over' : 'left'}</small>`, `${nf0.format(eaten)} of ${nf0.format(goalNow)} eaten`, pct(eaten, goalNow))
     + card('train', I.dumbbell, esc(T.focusLabel(tp)), tst === 'absent' ? 'Marked absent' : sst?.sets ? `${sst.sets} set${sst.sets === 1 ? '' : 's'}, ${nf0.format(sst.volume)} kg lifted` : T.isRest(tp) ? 'Rest and recover' : tst === 'injury' ? 'Injury day, train only if it feels okay' : 'Not started yet');
 }
@@ -895,7 +895,7 @@ function settingsPage(page) {
     html = `<div class="card lines">
       <div class="line-item"><div class="grow"><div class="t">Passcode</div><div class="s">${s.pinHash ? 'On' : 'Off'}</div></div>${s.pinHash ? `<button class="btn sm" data-pin="change">Change</button><button class="btn sm danger" data-pin="off">Turn off</button>` : `<button class="btn sm accent" data-pin="set">Set passcode</button>`}</div>
       ${s.pinHash ? `<div class="line-item"><div class="grow"><div class="t">Lock again after</div><div class="s">Time away from the app</div></div><select class="input" data-lock-after style="width:auto;padding:8px 10px;font-size:14px">${[[0, 'Immediately'], [60, '1 minute'], [300, '5 minutes'], [1800, '30 minutes']].map(([v, l]) => `<option value="${v}" ${Number(s.lockAfter) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
-      ${sw('hideAmounts', 'Hide amounts', 'Blur balances until you tap the eye')}
+      ${sw('hideAmounts', 'Hide amounts', 'Dots instead of numbers until you tap the eye')}
       ${sw('showHidden', 'Show hidden entries', (() => { const n = state.entries.filter((e) => e.hidden).length; return n ? `${n} hidden, still counted in totals` : 'None hidden'; })())}
     </div>`;
     mount = (sh) => {
@@ -1131,7 +1131,7 @@ function verdictCard(d, day, rules) {
   const why = v.reasons.length ? `Lost for ${v.reasons.join(' + ')}.` : '';
   let t1, s1, show = true;
   if (day?.skip) { t1 = 'Skipped'; s1 = 'No reward and no fine for this day.'; show = false; }
-  else if (day?.injury) { t1 = 'Injury day'; s1 = `No money in or out for this day. Your calorie goal is ${nf0.format(rules.injuryCut ?? 500)} kcal lower: ${kcal(v.goal)}.`; show = false; }
+  else if (day?.injury) { t1 = 'Injury day'; s1 = `${v.injuryPay ? (d === t ? `${rs(v.reward)} goes into your ledger ${settleWhen()}.` : `${rs(v.reward)} is in your ledger.`) : 'No money moves for this day.'} Your calorie goal is ${nf0.format(rules.injuryCut ?? 500)} kcal lower: ${kcal(v.goal)}.`; show = false; }
   else if (d < h.startDate) { t1 = 'Before your rules started'; s1 = `Rules count from ${fmtDay(h.startDate)}.`; show = false; }
   else if (d === t) {
     t1 = 'If today ended now';
@@ -1141,7 +1141,8 @@ function verdictCard(d, day, rules) {
     t1 = 'Waiting for the final step count'; show = false;
     s1 = day.stepsFrom === 'whoop' ? `WHOOP has ${nf0.format(day.steps)} steps so far. It settles by itself once WHOOP closes the day.` : day.steps != null ? `Only ${nf0.format(day.steps)} steps were synced, at ${new Date(day.stepsAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}. Sync again or type the day's total to settle it.` : 'Sync from Apple Health or type the steps to settle this day.';
   } else { t1 = 'Settled in your ledger'; s1 = `${why} Change anything here and the ledger updates to match.`; }
-  return `<section class="card verdict"><div class="t">${t1}</div>${show ? amts(v) : ''}<div class="s">${esc(s1.trim())}</div></section>`;
+  return `<section class="card verdict"><div class="t">${t1}</div>${show ? amts(v) : ''}<div class="s">${esc(s1.trim())}</div>${day?.injury && !day.skip && d >= h.startDate ? `<div class="pay-ask"><span>Add ${rs(rules.reward)}?</span><div class="seg" role="group" aria-label="Add ${rs(rules.reward)} for this injury day">
+    <button class="${v.injuryPay ? 'on' : ''}" aria-pressed="${v.injuryPay}" data-act="h-injury-pay" data-d="${d}" data-id="yes">Yes</button><button class="${v.injuryPay ? '' : 'on'}" aria-pressed="${!v.injuryPay}" data-act="h-injury-pay" data-d="${d}" data-id="no">No</button></div></div>` : ''}</section>`;
 }
 
 /** ‹ Today › day switcher, shared by Health and Diet & food. */
@@ -1504,15 +1505,26 @@ document.addEventListener('click', (ev) => {
     case 'h-paste': pasteSteps(d); break;
     case 'h-steps': stepsSheet(d); break;
     case 'h-injury': {
-      const on = !state.health.days[d]?.injury; const r0 = state.health.days[d]?.rules || H.rulesFor(state.health, d); const cut = r0.injuryCut ?? 500;
+      const h = state.health, on = !h.days[d]?.injury, r0 = h.days[d]?.rules || H.rulesFor(h, d), goal = kcal(Math.max(0, r0.calorieGoal - (r0.injuryCut ?? 500)));
       const when = d === lifeToday() ? 'today' : `on ${fmtDay(d)}`;
-      ask(on ? `Injured ${when}?` : `Not injured ${when}?`,
-        on ? `Steps don't count and no money moves in or out for this day. Its calorie goal drops ${nf0.format(cut)} kcal, to ${kcal(Math.max(0, r0.calorieGoal - cut))}. Any money it already settled comes back out of your ledger. You can still log strength training.` : 'Its steps and food count again, with the usual calorie goal.',
-        on ? 'Injury day' : 'Count it', false).then((yes) => {
-        if (!yes) return;
-        const rec = dayRec(d); if (on) { rec.injury = true; delete rec.skip; } else delete rec.injury;
-        healthCommit(on ? `${fmtDay(d)}: injury day, goal ${kcal(Math.max(0, r0.calorieGoal - cut))}` : `${fmtDay(d)} counts again`);
-      });
+      const set = (pay) => {
+        const rec = dayRec(d); delete rec.injuryPay;
+        if (on) { rec.injury = true; delete rec.skip; if (pay) rec.injuryPay = true; } else delete rec.injury;
+        healthCommit(on ? `${fmtDay(d)}: injury day${pay && d >= lifeToday() ? `, ${rs(r0.reward)} when it ends` : ''}` : `${fmtDay(d)} counts again`);
+      };
+      if (!on) { ask(`Not injured ${when}?`, 'Its steps and food count again, with the usual calorie goal.', 'Count it').then((yes) => { if (yes) set(); }); break; }
+      const about = `Steps don't count, you can't be fined, and your calorie goal drops to ${goal}. You can still log strength training.`;
+      if (!h.enabled || d < h.startDate) { ask(`Injured ${when}?`, about, 'Injury day').then((yes) => { if (yes) set(); }); break; }
+      const sh = openSheet(`Injured ${when}?`, `<p class="lead">${about}</p><p class="ask-line">Add ${rs(r0.reward)} for this day?</p>
+        <div class="btn-row"><button class="btn" data-pay="0">No money</button><button class="btn accent" data-pay="1">Yes, add ${rs(r0.reward)}</button></div>`);
+      sh.addEventListener('click', (e) => { const b = e.target.closest('[data-pay]'); if (b) { closeSheet(true); set(b.dataset.pay === '1'); } });
+      break;
+    }
+    case 'h-injury-pay': {
+      const yes = el.dataset.id === 'yes', rec = dayRec(d); if (!rec.injury || !!rec.injuryPay === yes) break;
+      if (yes) rec.injuryPay = true; else delete rec.injuryPay;
+      const amt = rs((rec.rules || H.rulesFor(state.health, d)).reward);
+      healthCommit(d >= lifeToday() ? (yes ? `${amt} will be added when the day ends` : `No money for ${d === lifeToday() ? 'today' : fmtDay(d)}`) : `${fmtDay(d)} updated`);
       break;
     }
     case 'h-skip': {
@@ -1521,7 +1533,7 @@ document.addEventListener('click', (ev) => {
         on ? 'No steps or food rules count for this day: no reward and no fine. Any money it already settled comes back out of your ledger.' : 'Its steps and food count again, and it settles into your ledger like any other day.',
         on ? 'Skip day' : 'Count it', on).then((yes) => {
         if (!yes) return;
-        const rec = dayRec(d); if (on) { rec.skip = true; delete rec.injury; } else delete rec.skip;
+        const rec = dayRec(d); if (on) { rec.skip = true; delete rec.injury; delete rec.injuryPay; } else delete rec.skip;
         healthCommit(on ? `${fmtDay(d)} skipped` : `${fmtDay(d)} counts again`);
       });
       break;
@@ -2920,11 +2932,11 @@ function postRecurring({ boot = false } = {}) {
 }
 
 // ================================================================ hide amounts
-// With "hide amounts" on, every run of digits on screen is wrapped so it can be blurred: balances,
+// With "hide amounts" on, every run of digits on screen is wrapped and drawn as four dots of one fixed width: balances,
 // counts, dates, times, totals in sentences, sheets, search results and toasts alike.
 // Digits you're typing into a field and the keys of the passcode pad / calculator stay readable.
 const DIGITS = /[₹+−-]?\d[\d,.:]*%?/g;
-const SKIP = '.dg, .pad, .keys, .key, input, textarea, select, script, style, svg, .money, [data-act=period]';
+const SKIP = '.dg, .pad, .keys, .key, input, textarea, select, script, style, svg, .money, [data-act=period], [data-ml], [data-sv]'; // buttons that are only an amount have to stay readable
 function maskDigits(root) {
   if (!state.settings.hideAmounts || !root) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {

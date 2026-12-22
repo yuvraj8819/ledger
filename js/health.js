@@ -4,6 +4,7 @@
 //   • steps ≥ goal                                  → reward  (+₹500 by default)
 //   • steps < goal  OR  overate (cheat meal, or calories ≥ goal + margin) → ONE penalty (−₹1,000 by default)
 // Missing steps and overeating on the same day still cost one penalty, never two.
+// Injury days: steps never count and nothing is fined. Whether the reward is added is your choice for that day (day.injuryPay).
 // The rules in force on the day it's first settled are frozen onto that day, so changing
 // the rules later only affects future days. Editing a settled day (say, adding a meal you
 // forgot) re-settles it with its frozen rules.
@@ -33,7 +34,7 @@ export function defaultHealth() {
     water: {},               // 'YYYY-MM-DD': [ml, ml, …]
     plan: null,              // weight goal: { startKg, startDate, targetKg, targetDate, exerciseKcal, exerciseDays, sundayKcal, apply }
     planSunday: null,        // calorie goal for Sundays while a plan with a different Sunday is driving the goal
-    days: {},                // 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules? }
+    days: {},                // 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, injury?, injuryPay? }
   };
 }
 
@@ -63,19 +64,19 @@ export function verdict(day, rules) {
   const overByCalories = goal > 0 && over >= rules.overMargin;
   const overate = cheat || overByCalories;
   const skipped = !!day?.skip;              // you took this day out: nothing counts
-  const injured = !!day?.injury && !skipped; // injury day: no money in or out, and a lower calorie goal
-  const noMoney = skipped || injured;
+  const injured = !!day?.injury && !skipped; // injury day: no fine, a lower calorie goal, and the reward only if you said yes
+  const noRules = skipped || injured, injuryPay = injured && !!day.injuryPay;
   const cheatDay = cheat && !!rules.cheatNoSteps; // the fine is already counted, so steps don't count either way
-  const stepsCount = stepsKnown && !cheatDay && !noMoney;
-  const reward = stepsCount && stepsMet ? rules.reward : 0;
-  const penalty = noMoney ? 0 : (stepsCount && !stepsMet) || overate ? rules.penalty : 0;
+  const stepsCount = stepsKnown && !cheatDay && !noRules;
+  const reward = injuryPay || (stepsCount && stepsMet) ? rules.reward : 0;
+  const penalty = noRules ? 0 : (stepsCount && !stepsMet) || overate ? rules.penalty : 0;
   const reasons = [];
-  if (!noMoney) {
+  if (!noRules) {
     if (stepsCount && !stepsMet) reasons.push('missed steps');
     if (cheat) reasons.push('cheat meal');
     if (overByCalories) reasons.push(`${over} kcal over`);
   }
-  return { steps, stepsKnown, stepsMet, kcal, goal, cheat, cheatDay, skipped, injured, over, overByCalories, overate, reward, penalty, net: reward - penalty, reasons };
+  return { steps, stepsKnown, stepsMet, kcal, goal, cheat, cheatDay, skipped, injured, injuryPay, over, overByCalories, overate, reward, penalty, net: reward - penalty, reasons };
 }
 
 /**
@@ -120,7 +121,7 @@ export function desiredEntries(state, today = isoDate()) {
     const v = verdict(day, day.rules);
     const base = { date, time: '23:59', method: h.method === 'cash' ? 'cash' : 'upi', accountId };
     if (v.reward) out.set(`${date}:reward`, { ...base, type: 'received', amount: v.reward, sourceId: REWARD_SOURCE.id,
-      note: `Step goal hit · ${fmtSteps(v.steps)} steps`, health: { day: date, kind: 'reward' } });
+      note: v.injured ? 'Injury day' : `Step goal hit · ${fmtSteps(v.steps)} steps`, health: { day: date, kind: 'reward' } });
     if (v.penalty) out.set(`${date}:penalty`, { ...base, type: 'spent', amount: v.penalty, categoryId: PENALTY_CATEGORY.id,
       note: `Health penalty · ${v.reasons.join(' + ')}`, health: { day: date, kind: 'penalty' } });
   }

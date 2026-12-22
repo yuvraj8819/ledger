@@ -698,6 +698,19 @@ test('foods: restaurant soups and cafe extras can be found, with the right diet'
     const h = { days: { a: { meals: [{ name: 'Fried rice', kcal: 549 }, { name: 'Fried rice', kcal: 450, mix: [0.75, 1.333, 0.5] }] } } };
     eq(H.frequentFoods(h).map((f) => f.kcal), [549]);
   });
+  test('injury day: the reward is your choice, never a fine', () => {
+    const r = { ...rules, injuryCut: 500 }, day = { steps: 900, meals: [{ kcal: 2600, cheat: true }], injury: true };
+    eq([H.verdict(day, r).reward, H.verdict(day, r).penalty], [0, 0], 'no money until you say yes');
+    const yes = H.verdict({ ...day, injuryPay: true }, r); eq([yes.reward, yes.penalty, yes.injuryPay, yes.reasons], [r.reward, 0, true, []]);
+    eq(H.verdict({ ...day, injuryPay: true, skip: true }, r).reward, 0, 'a skipped day stays out');
+    eq(H.verdict({ steps: 900, meals: [], injuryPay: true }, r).reward, 0, 'only counts on an injury day');
+    const st = S.defaultState(), h = st.health; h.enabled = true; h.startDate = '2026-12-01'; h.days['2026-12-01'] = { steps: null, meals: [], injury: true, injuryPay: true };
+    const sum = () => st.entries.filter((e) => e.health).map((e) => [e.type, e.amount, e.date]);
+    H.syncHealth(st, '2026-12-01', () => 'a'); eq(sum(), [], 'nothing until the day ends');
+    H.syncHealth(st, '2026-12-02', () => 'b'); eq(sum(), [['received', h.reward, '2026-12-01']]);
+    H.syncHealth(st, '2026-12-03', () => 'c'); eq(sum().length, 1, 'never twice');
+    delete h.days['2026-12-01'].injuryPay; H.syncHealth(st, '2026-12-03', () => 'd'); eq(sum(), [], 'no takes it back out');
+  });
   test('injury day: goal 500 lower, steps never count, no money in or out, never waits', () => {
     const r = { ...rules, injuryCut: 500 };
     const v = H.verdict({ steps: 12000, meals: [{ kcal: 1700 }], injury: true }, r);

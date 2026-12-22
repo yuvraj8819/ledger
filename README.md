@@ -48,7 +48,7 @@ Each finished day settles into the ledger as entries dated that day at 11:59 PM:
 
 **Cheat-meal days:** a cheat meal already costs ₹1,000, so that day's steps don't count. There's no +₹500 for them and no fine for missing them, and the Paste/Type steps buttons are hidden for that day. Days settled before 2.6.0 keep their old rules.
 
-**Injury day:** tap **🩹 Injured** on a day in Health (or tick **Injured today** on the Diet & food card). Steps don't count and no money moves in or out that day; any reward or fine it settled comes back out of the ledger. Its calorie goal is 500 kcal lower, since you move less. Skip takes a day out completely instead.
+**Injury day:** tap **Injured** on a day in Health or Training (or **Injured today** on the Diet & food card). Steps don't count, nothing can be fined, and that day's calorie goal is 500 kcal lower. You choose whether the **+₹500** is added: it asks when you mark the day, and **Yes / No** on the day's card changes it any time, also for past days. Until you say yes, no money moves. Skip takes a day out completely instead.
 
 **Skip a day:** open any day and tap **Skip this day** when you don't want it tracked (travel, sick). Its steps and food stop counting, any reward or fine for it comes back out of the ledger, and it no longer waits for steps. **Count this day again** undoes it.
 
@@ -113,12 +113,12 @@ Diet & food → Body starts with two cards.
 
 The 7,700 figure is the usual rule of thumb, not a law. Water, salt and muscle move the scale around, so look at the trend over a week or two.
 
-### Look, motion and sound (3.0)
+### Look, motion and sound (3.1)
 
-Balance shares its look with the health dashboard: frosted glass cards over a still night photo, set in Manrope.
+Plain black with solid dark cards, set in Manrope. The first screen fits its four cards to the height of the phone, so it never scrolls.
 
 - **One meaning per colour:** white marks what is chosen or what acts. Blue is the only accent. Green, red and the macro colours only ever mean data.
-- **Glass where it helps:** the cards of a screen and the bottom bar blur the photo. Long lists, pop-ups and everything inside a card are plain tints, because every blurred layer is redrawn on each frame of a scroll.
+- **Solid cards:** only the bottom bar blurs, because the page scrolls under it. That keeps scrolling light on the phone.
 - **Motion only answers a touch.** Buttons spring back, tabs swap with one short fade, pop-ups slide up and down, and the balance counts to its new value with a brief green or red. Nothing moves by itself. "Reduce Motion" turns it all off.
 - **Redrawing:** a screen is written as a whole page of HTML, but `setHTML` in `js/app.js` changes only the parts that differ, so typed text, the keyboard and scroll positions survive every update.
 - **Theme:** Settings → Theme has Dark, Light and Auto (follows the phone).
@@ -128,7 +128,7 @@ Balance shares its look with the health dashboard: frosted glass cards over a st
 ### Passcode, hiding and updates
 
 - **Passcode:** the lock button at the top locks Ledger straight away, or sets a passcode if there isn't one yet. With a passcode, Ledger also locks when it's been in the background (Settings → Privacy & lock sets how long). You type it on the phone's own number keyboard (tap the dots if it doesn't open by itself), so it feels like the iPhone lock screen.
-- **Hide amounts:** the eye button blurs every number on screen, including totals, counts, dates and numbers inside sentences, in sheets, search results and messages. The digits you're typing and the passcode/calculator keys stay readable.
+- **Hide amounts:** the eye button turns every number on screen into the same four dots, in one width and one colour, so its length doesn't show either. That covers totals, counts, dates and numbers inside sentences, in sheets, search results and messages. The digits you're typing and the passcode/calculator keys stay readable.
 - **Updates:** the installed app checks for a new version whenever it comes back to the front, and reloads into it. It waits if you're in the middle of filling in a sheet, then shows "Updated to version …". The running version is at the bottom of Settings.
 
 ### Dashboard & WHOOP (optional)
@@ -164,7 +164,7 @@ On iPhone, Pay offers GPay, PhonePe and Paytm buttons, because iOS doesn't route
 
 ## Tests
 
-Open http://127.0.0.1:5178/tests/ with the server running. The page runs 125 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
+Open http://127.0.0.1:5178/tests/ with the server running. The page runs 126 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
 
 ## Code map
 
@@ -208,14 +208,14 @@ tests/index.html      browser test runner
                  method: 'cash'|'upi'|'debit'|'credit', accountId, toAccountId?, kind?: 'account'|'toBank'|'toCash'|'cardBill',
                  sourceId?, categoryId?, personId?, note, offBalance?, hidden?, expectBack?, settles?, recurringId?, health?: { day, kind: 'reward'|'penalty' } }],
   health:     { enabled, startDate, stepGoal, calorieGoal, overMargin, reward, penalty /* paise */, method, accountId,
-                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, injury?, eatenKcal?, burn?: { total } },
+                days: { 'YYYY-MM-DD': { steps, stepsAt, stepsFrom, meals: [{ id, name, kcal, time, cheat }], rules?, skip?, injury?, injuryPay?, eatenKcal?, burn?: { total } },
                 goalKg?, startWeight?: { kg, date } } }
 }
 ```
 
 ## Privacy and limits
 
-- The background photo comes from Unsplash and the font from Google Fonts. Both are fetched once and then kept on the phone. Nothing about you is sent with those requests beyond what any image download includes.
+- The font comes from Google Fonts. It is fetched once and then kept on the phone.
 - Data never leaves the device unless you export it or connect your own dashboard (food, water, weight and training only). Clearing the browser's site data deletes it, so keep a backup file. A snapshot is also kept for each of the last 10 days you made changes.
 - The PIN is a privacy screen, not encryption. It's stored as a SHA-256 hash, and the data in localStorage is readable by anyone with access to the unlocked device's browser tools.
 - Pay only hands off to your UPI app through a `upi://` link. It never handles PINs or bank details. On a computer there's no UPI app, so use **Just log it**.
