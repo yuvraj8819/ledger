@@ -325,10 +325,10 @@ function appsView() {
       ${card('food', I.food, `${nf0.format(Math.max(0, goalNow - eaten.kcal))}<small> kcal left</small>`, `${nf0.format(eaten.kcal)} of ${nf0.format(goalNow)} eaten`,
     { bar: pct(eaten.kcal, goalNow), chips: (tg ? chip('Protein', `${Math.round(eaten.p)}/${tg.protein} g`) : '') + chip('Water', `${(water / 1000).toFixed(1)} L`) })}
       ${(() => { const tr = state.training, tp = T.planFor(tr, t), tst = T.dayStatus(tr, h.days[t], t, t), ses = tr.sessions[t], sst = ses ? T.sessionStats(tr, ses, bodyKg()) : null, wk = T.attendanceSummary(tr, h.days, T.weekStart(t), t, t);
-    return card('train', I.dumbbell, tst === 'injury' ? 'Injury day' : esc(T.focusLabel(tp)), tst === 'injury' ? 'No training today' : tst === 'absent' ? 'Marked absent' : sst && sst.sets ? `${sst.sets} sets · ${nf0.format(sst.volume)} kg lifted` : T.isRest(tp) ? 'Rest and recover' : 'Not started yet',
+    return card('train', I.dumbbell, esc(T.focusLabel(tp)), tst === 'absent' ? 'Marked absent' : sst && sst.sets ? `${sst.sets} sets · ${nf0.format(sst.volume)} kg lifted` : T.isRest(tp) ? 'Rest and recover' : tst === 'injury' ? 'Injury day: train only if it feels okay' : 'Not started yet',
       { chips: chip('This week', `${wk.present} present`) + (wk.absent + wk.unmarked ? chip('Absent', wk.absent + wk.unmarked) : '') }); })()}
     </div>
-    <p class="foot-note">Linked: your steps and food settle into your ledger balance every night, and injury days pause training.</p>`;
+    <p class="foot-note">Linked: your steps and food settle into your ledger balance every night, and on injury days your steps don't count.</p>`;
 }
 
 // ================================================================ views
@@ -1578,7 +1578,7 @@ document.addEventListener('click', (ev) => {
       const on = !state.health.days[d]?.injury; const r0 = state.health.days[d]?.rules || H.rulesFor(state.health, d); const cut = r0.injuryCut ?? 500;
       const when = d === lifeToday() ? 'today' : `on ${fmtDay(d)}`;
       ask(on ? `Injured ${when}?` : `Not injured ${when}?`,
-        on ? `Steps don't count and no money moves in or out for this day. Its calorie goal drops ${nf0.format(cut)} kcal, to ${kcal(Math.max(0, r0.calorieGoal - cut))}. Any money it already settled comes back out of your ledger.` : 'Its steps and food count again, with the usual calorie goal.',
+        on ? `Steps don't count and no money moves in or out for this day. Its calorie goal drops ${nf0.format(cut)} kcal, to ${kcal(Math.max(0, r0.calorieGoal - cut))}. Any money it already settled comes back out of your ledger. You can still log strength training.` : 'Its steps and food count again, with the usual calorie goal.',
         on ? 'Injury day' : 'Count it', false).then((yes) => {
         if (!yes) return;
         const rec = dayRec(d); if (on) { rec.injury = true; delete rec.skip; } else delete rec.injury;
@@ -2592,7 +2592,7 @@ document.addEventListener('click', (ev) => {
 // ================================================================ training
 // The fourth app. A weekly split (Monday chest & triceps … Sunday rest) you can change, today's workout with
 // weight × reps × sets for every exercise, Present / Absent for each day, and progress per exercise.
-// An injury day (marked in Health or Diet & food, or here) means no training: the day shows no workout.
+// On an injury day (marked in Health or Diet & food, or here) you can still train; a day off then isn't an absence.
 const TR = () => state.training;
 const trainDay = () => ui.tday || lifeToday();
 const exOf = (id) => E.exerciseById(id, TR().custom);
@@ -2608,19 +2608,14 @@ function trainView() {
     <button class="icon-btn" data-act="t-shift" data-n="-1" aria-label="Previous day">${I.back}</button>
     <div class="when"><b>${esc(fmtDay(d))}</b><span>${esc(C.parseDate(d).toLocaleDateString('en-IN', { weekday: 'long' }))}</span></div>
     <button class="icon-btn fwd" data-act="t-shift" data-n="1" aria-label="Next day" ${d >= C.addDays(now, 6) ? 'disabled' : ''}>${I.back}</button></div>`;
-  if (st === 'injury') {
-    return `${nav}<section class="card t-head inj"><div class="eyebrow">🩹 Injury day</div><div class="t-big">No training</div>
-      <p class="muted" style="margin:6px 0 0;font-size:14px">Rest and let it heal. There's no workout today, and it doesn't count as absent.</p>
-      ${tBtnRow(`<button class="btn ghost" data-act="h-injury" data-d="${d}">Not injured</button>`)}</section>`;
-  }
-  const future = d > now, rest = T.isRest(pd);
+  const future = d > now, rest = T.isRest(pd), hurt = !!state.health.days[d]?.injury;
   const att = future ? '' : `<div class="t-att" role="group" aria-label="Attendance">
       <button class="dchip ${st === 'present' ? 'on pos' : ''}" data-act="t-att" data-v="present" data-d="${d}">✓ Present</button>
-      <button class="dchip ${st === 'absent' ? 'on neg' : ''}" data-act="t-att" data-v="absent" data-d="${d}">✗ Absent</button>
-      <button class="dchip" data-act="h-injury" data-d="${d}">🩹 Injured</button></div>`;
-  const head = `<section class="card t-head"><div class="eyebrow">${future ? 'Coming up' : rest ? 'Planned' : d === now ? "Today's plan" : 'Plan'}</div>
+      ${hurt ? '' : `<button class="dchip ${st === 'absent' ? 'on neg' : ''}" data-act="t-att" data-v="absent" data-d="${d}">✗ Absent</button>`}
+      <button class="dchip ${hurt ? 'on' : ''}" aria-pressed="${hurt}" data-act="h-injury" data-d="${d}">🩹 Injured</button></div>`;
+  const head = `<section class="card t-head ${hurt ? 'inj' : ''}"><div class="eyebrow">${hurt ? '🩹 Injury day · ' : ''}${future ? 'Coming up' : rest ? 'Planned' : d === now ? "Today's plan" : 'Plan'}</div>
     <div class="t-big">${esc(T.focusLabel(pd))}</div>
-    <div class="s faint">${st === 'absent' ? 'Marked absent.' : st === 'present' ? 'Marked present.' : rest ? 'Recover: walk, stretch, sleep.' : `${pd.exercises.length} exercises`}</div>${att}</section>`;
+    <div class="s faint">${st === 'absent' ? 'Marked absent.' : st === 'present' ? 'Marked present.' : rest ? 'Recover: walk, stretch, sleep.' : hurt ? `${pd.exercises.length} exercises. Train only if it feels okay: a day off won't count as absent.` : `${pd.exercises.length} exercises`}</div>${att}</section>`;
   if (!s) {
     if (st === 'absent') return nav + head;
     const list = pd.exercises.map((id) => { const ex = exOf(id), last = T.lastPerformance(t, id, d), kind = T.logKind(ex);
@@ -2760,10 +2755,9 @@ function progressSheet(id) {
     <div class="btn-row"><button class="btn accent" data-act="close-sheet">Done</button></div>`);
 }
 
-/** The day's workout, starting it from the plan if there isn't one yet. Injury days have none. */
+/** The day's workout, starting it from the plan if there isn't one yet. */
 function ensureSession(d, { empty = false } = {}) {
   const t = TR();
-  if (state.health.days[d]?.injury) { warn('Injury day: no training'); return null; }
   return (t.sessions[d] ||= T.newSession(t, d, { empty }));
 }
 

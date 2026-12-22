@@ -787,13 +787,15 @@ test('training: sets, volume, best 1RM, last time carried forward, personal reco
   eq(T.personalRecords(t, '2026-12-21').map((p) => p.top), [{ kg: 65, reps: 8 }]);
   eq(T.e1rm(100, 1), 100); eq(T.e1rm(0, 10), 0);
 });
-test('training: present, absent, injury (no training), rest; attendance you set wins', () => {
+test('training: present, absent, injury, rest; attendance you set wins', () => {
   const t = T.defaultTraining(), now = '2026-12-19';
   eq(T.dayStatus(t, { injury: true }, '2026-12-15', now), 'injury');
   eq(T.dayStatus(t, {}, '2026-12-15', now), 'unmarked'); eq(T.dayStatus(t, {}, '2026-12-20', now), 'rest'); eq(T.dayStatus(t, {}, '2026-12-21', now), 'planned');
   t.attendance['2026-12-15'] = 'absent'; eq(T.dayStatus(t, {}, '2026-12-15', now), 'absent');
   t.sessions['2026-12-16'] = { items: [{ ex: 'ex:back-squat', sets: [{ kg: 80, reps: 5, done: true }] }] }; eq(T.dayStatus(t, {}, '2026-12-16', now), 'present');
-  eq(T.dayStatus(t, { injury: true }, '2026-12-16', now), 'injury', 'injury beats a logged workout');
+  eq(T.dayStatus(t, { injury: true }, '2026-12-16', now), 'present', 'you can train on an injury day');
+  eq(T.dayStatus(t, { injury: true }, '2026-12-15', now), 'injury', 'never absent on an injury day');
+  t.attendance['2026-12-18'] = 'present'; eq(T.dayStatus(t, { injury: true }, '2026-12-18', now), 'present'); delete t.attendance['2026-12-18'];
   const sum = T.attendanceSummary(t, { '2026-12-17': { injury: true } }, '2026-12-14', '2026-12-20', now);
   eq([sum.present, sum.absent, sum.injury, sum.rest, sum.unmarked, sum.planned], [1, 1, 1, 1, 2, 1], 'today still open');
 });

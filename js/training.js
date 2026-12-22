@@ -6,7 +6,8 @@
 //   attendance: { 'YYYY-MM-DD': 'present' | 'absent' }
 //   custom:     [{ id, name, muscle, type, equip, met }]                         // exercises you added
 // }
-// An injury day (state.health.days[d].injury, set from Health or Diet & food) means no training that day.
+// On an injury day (state.health.days[d].injury, set from Health or Diet & food) training is up to you: a workout
+// counts as present, and not training never counts as absent.
 import { parseDate } from './calc.js';
 import { exerciseById, defaultPlan, GROUPS, MUSCLE_LABEL } from './exercises.js';
 
@@ -96,13 +97,14 @@ export function newItem(t, id, date) {
   return { ex: id, sets: base };
 }
 
-/** What a day is: injury, rest, present, absent, or still open. Attendance you set wins; logged sets count as present. */
+/** What a day is: injury, rest, present, absent, or still open. Attendance you set wins; logged sets count as present.
+    An injury day is 'present' if you trained, otherwise 'injury', never absent. */
 export function dayStatus(t, healthDay, date, today) {
-  if (healthDay?.injury) return 'injury';
-  const att = t.attendance?.[date];
+  const att = t.attendance?.[date], s = t.sessions?.[date];
+  const logged = !!s && s.items.some((i) => hasWork(i, logKind(exerciseById(i.ex, t.custom))));
+  if (healthDay?.injury) return att === 'present' || logged ? 'present' : 'injury';
   if (att === 'present' || att === 'absent') return att;
-  const s = t.sessions?.[date];
-  if (s && s.items.some((i) => hasWork(i, logKind(exerciseById(i.ex, t.custom))))) return 'present';
+  if (logged) return 'present';
   if (isRest(planFor(t, date))) return 'rest';
   if (t.since && date < t.since) return 'before'; // before you used Training: not counted as missed
   return date < today ? 'unmarked' : 'planned';
