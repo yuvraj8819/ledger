@@ -96,6 +96,18 @@ export function stepsFinal(date, day, stepGoal) {
   return day.stepsAt >= cutoff.getTime();
 }
 
+/**
+ * The yes / no for an injury day's reward arrived on 22 December 2026. Injury days from before that never had the
+ * choice, so they get the reward, once. After this it is only ever what you tap. Returns how many days it added.
+ */
+export function payOldInjuries(h) {
+  if (!h?.enabled || !h.startDate || h.oldInjuriesPaid) return 0;
+  h.oldInjuriesPaid = true;
+  let n = 0;
+  for (const [d, day] of Object.entries(h.days)) if (d >= h.startDate && d < '2026-12-22' && day.injury && !day.skip && !day.injuryPay) { day.injuryPay = true; n++; }
+  return n;
+}
+
 /** Days from the start date up to yesterday that still have no step count (newest first). */
 export function waitingDays(health, today = isoDate()) {
   if (!health?.enabled || !health.startDate) return [];

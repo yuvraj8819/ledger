@@ -711,6 +711,13 @@ test('foods: restaurant soups and cafe extras can be found, with the right diet'
     H.syncHealth(st, '2026-12-03', () => 'c'); eq(sum().length, 1, 'never twice');
     delete h.days['2026-12-01'].injuryPay; H.syncHealth(st, '2026-12-03', () => 'd'); eq(sum(), [], 'no takes it back out');
   });
+  test('injury day: days from before the choice existed get the reward, once', () => {
+    const inj = (x = {}) => ({ steps: null, meals: [], injury: true, ...x });
+    const h = { ...H.defaultHealth(), enabled: true, startDate: '2026-12-10', days: { '2026-12-09': inj(), '2026-12-12': inj(), '2026-12-13': inj({ skip: true }), '2026-12-14': { steps: 1, meals: [] }, '2026-12-22': inj() } };
+    eq(H.payOldInjuries(h), 1); eq(Object.entries(h.days).filter(([, d]) => d.injuryPay).map(([d]) => d), ['2026-12-12']);
+    delete h.days['2026-12-12'].injuryPay; eq(H.payOldInjuries(h), 0, 'a later no stays a no'); eq(h.days['2026-12-12'].injuryPay, undefined);
+    eq(H.payOldInjuries(H.defaultHealth()), 0);
+  });
   test('injury day: goal 500 lower, steps never count, no money in or out, never waits', () => {
     const r = { ...rules, injuryCut: 500 };
     const v = H.verdict({ steps: 12000, meals: [{ kcal: 1700 }], injury: true }, r);
@@ -746,12 +753,6 @@ test('energy summary and days to goal from your own numbers', () => {
   eq([s.n, s.avgNet, s.net, s.kgPerWeek], [7, 550, 3850, 0.5]);
   eq(N.daysToGoal(80, 77, 550), 42); eq(N.daysToGoal(80, 77, -100), null); eq(N.daysToGoal(70, 73, 300), null); eq(N.daysToGoal(70, 73, -300), 77);
 });
-test('progress chart: both lines, a goal line, a dot per weigh-in', () => {
-  const svg = WC.progressChartSvg({ actual: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-04', kg: 79.4 }, { date: '2026-12-06', kg: 79.6 }], expected: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-06', kg: 79.5 }], targetKg: 74 });
-  eq(svg.includes('class="pact"'), true); eq(svg.includes('class="pexp"'), true); eq(svg.includes('class="pgoal"'), true); eq((svg.match(/<circle/g) || []).length, 3);
-  eq(WC.progressChartSvg({}), '');
-});
-
 test('forecast: a day with food but no burn uses your usual burn; skipped days and days without food don\'t count', () => {
   eq(N.netWith({ eatenKcal: 2000 }, 2500), 500);
   eq(N.netWith({ eatenKcal: 2000, burn: { total: 2800 } }, 2500), 800);
@@ -773,11 +774,17 @@ test('forecast: a straight line to the goal, or as far as it goes', () => {
   const c = N.projectLine('2026-12-01', 80, 770, 70, 20); // gets there in 100 days, the chart only runs 20
   eq([c.days, c.reaches, c.pts[1].date, c.pts[1].kg], [100, false, '2026-12-21', 78]);
 });
-test('forecast chart: plan, your line, your pace, today and the goal', () => {
-  const svg = WC.forecastChartSvg({ plan: [{ date: '2026-12-01', kg: 80 }, { date: '2027-01-30', kg: 76 }], logged: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-03', kg: 79.8 }, { date: '2026-12-06', kg: 79.5 }], actual: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-06', kg: 79.4 }], projection: [{ date: '2026-12-06', kg: 79.4 }, { date: '2027-02-20', kg: 76 }], targetKg: 76, today: '2026-12-06' });
-  for (const c of ['fplan', 'fproj', 'pact', 'ptoday', 'pgoal']) eq(svg.includes(`class="${c}"`), true, c);
-  eq((svg.match(/<circle/g) || []).length, 4); // two weigh-ins and the two end points
-  eq(WC.forecastChartSvg({}), '');
+test('graph: a line\'s weight on any date', () => {
+  const l = [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-11', kg: 78 }];
+  eq([WC.kgOn(l, '2026-11-30'), WC.kgOn(l, '2026-12-01'), WC.kgOn(l, '2026-12-06'), WC.kgOn(l, '2026-12-11'), WC.kgOn(l, '2027-01-01')], [null, 80, 79, 78, 78]); eq(WC.kgOn([], '2026-12-01'), null); eq(WC.kgOn(undefined, '2026-12-01'), null);
+});
+test('graph: the app\'s plan, your target, your actual weight, cut to the dates shown', () => {
+  const g = { app: [{ date: '2026-12-01', kg: 80 }, { date: '2027-01-30', kg: 76 }], target: [{ date: '2026-12-01', kg: 80 }, { date: '2027-01-10', kg: 76 }], actual: [{ date: '2026-12-01', kg: 80 }, { date: '2026-12-06', kg: 79.4 }], ahead: [{ date: '2026-12-06', kg: 79.4 }, { date: '2027-02-20', kg: 76 }], today: '2026-12-06', from: '2026-12-01' };
+  const all = WC.targetChartSvg({ ...g, goalKg: 76, to: '2027-02-20' }), near = WC.targetChartSvg({ ...g, to: '2026-12-29' });
+  for (const c of ['tapp', 'tmine', 'treal', 'tahead', 'ptoday']) { eq(all.includes(`class="${c}"`), true, c); eq(near.includes(`class="${c}"`), true, c); }
+  eq([all.includes('pgoal'), near.includes('pgoal')], [true, false]); eq([(all.match(/class="fend/g) || []).length, (near.match(/class="fend/g) || []).length], [3, 0], 'a dot where a line reaches the goal');
+  for (const s of [all, near]) { const xs = [...s.matchAll(/[ML](-?[\d.]+) /g)].map((m) => +m[1]); eq(xs.every((x) => x >= 30 && x <= 310), true, 'nothing outside the plot'); eq(/NaN|undefined/.test(s), false); }
+  eq(WC.targetChartSvg({ today: '2026-12-06', from: '2026-12-01', to: '2026-12-29' }), '');
 });
 
 // ---------- training (2.9) ----------
@@ -902,6 +909,11 @@ test('training: a day set up ahead is planned, not done, and reaches the dashboa
   const p = LK.planPayload(t, now); eq([Object.keys(p.days), p.days[day].exercises.length, p.days[day].label], [[day], 2, 'Chest & Triceps']);
   eq([LK.planPayload(t, '2026-12-25').days, LK.planPayload(T.defaultTraining(), now).days], [undefined, undefined]);
   eq(LK.payload({ health: { ...HS({}).health }, training: t }, now)[day], undefined);
+});
+test('link: your goal, pace and what you burn come from the dashboard', () => {
+  eq(LK.goalsFrom({ goalKg: 80, paceKg: 0.7, other: 1 }), { goalKg: 80, paceKg: 0.7 }); eq(LK.goalsFrom({ goalKg: 'x', paceKg: 9 }), null); eq(LK.goalsFrom(undefined), null);
+  const days = { '2026-12-10': { burned: 9000, closed: true }, '2026-12-19': { burned: 2400, closed: true }, '2026-12-20': { burned: 2600, closed: true }, '2026-12-21': { burned: null, closed: true }, '2026-12-22': { burned: 900, closed: false } };
+  eq(LK.burnFrom(days, '2026-12-22'), { kcal: 2500, n: 2 }); eq(LK.burnFrom({}, '2026-12-22'), null);
 });
 test('link: the weekly gym plan goes with exercise names', () => {
   const p = LK.planPayload(T.defaultTraining()); eq(Object.keys(p).length, 7); eq([p[0].rest, p[1].label, p[1].rest], [true, 'Chest & Triceps', false]); eq(p[1].exercises.length > 2 && p[1].exercises.every((e) => e.name && e.muscle), true);

@@ -1,5 +1,5 @@
 // Keeps Balance on the phone so it opens at once, with or without internet. Bump VERSION when files change.
-const VERSION = 'ledger-3.1.0';
+const VERSION = 'ledger-3.2.0';
 const FILES = ['./', './index.html', './css/app.css', './js/app.js', './js/calc.js', './js/store.js', './js/health.js', './js/training.js', './js/link.js', './js/exercises.js', './js/nutrition.js', './js/weightchart.js', './js/foods.js', './js/foods_more.js', './js/foods_pantry.js', './js/foods_amul.js', './js/foods_restaurant.js', './js/foods_menus.js', './js/foods_official.js', './js/scan.js', './js/icons.js', './js/sfx.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 const PATHS = new Map(FILES.map((f) => [new URL(f, location.href).pathname, f]));
 // The font never changes, so it's kept across versions.

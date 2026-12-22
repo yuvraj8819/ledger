@@ -10,7 +10,7 @@
   --sheet: #1a1a1d; --solid: #fff; --on-solid: #161616;
   --accent: #6b93ff; --link: #a9c0ff; --accent-soft: rgba(107, 147, 255, .2);
   --pos: #3ee08f; --neg: #ff8095; --warn: #ffb547;
-  --steps: #2dd4bf; --water: #4cc9f0; --protein: #ff9f43; --carbs: #ffd166; --fat: #ff6fa5; --lift: #b39dff;
+  --steps: #2dd4bf; --water: #4cc9f0; --real: #2fb674; --protein: #ff9f43; --carbs: #ffd166; --fat: #ff6fa5; --lift: #b39dff;
   --font: Manrope, system-ui, -apple-system, sans-serif;
   --ease: cubic-bezier(.22, .8, .3, 1);
   --bar-h: 64px; --bar-y: max(12px, calc(env(safe-area-inset-bottom) - 10px));
@@ -24,7 +24,7 @@
   --sheet: #f3f6f9; --solid: #10151d; --on-solid: #fff;
   --accent: #2f5fe0; --link: #2450c4; --accent-soft: rgba(47, 95, 224, .13);
   --pos: #0b7a4b; --neg: #c22745; --warn: #8f5600;
-  --steps: #0d9488; --water: #0284c7; --protein: #d97706; --carbs: #b58500; --fat: #db2777; --lift: #7c5cdb;
+  --steps: #0d9488; --water: #0284c7; --real: #0b7a4b; --protein: #d97706; --carbs: #b58500; --fat: #db2777; --lift: #7c5cdb;
   color-scheme: light;
 }
 
@@ -170,7 +170,7 @@ button.row:active { background: var(--well-2); }
 .line-item { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--hair); min-height: 56px; width: 100%; text-align: left; } .line-item:last-child { border-bottom: 0; }
 .line-item .grow { flex: 1; min-width: 0; } .line-item .t { font-weight: 500; } .line-item .s { font-size: 13px; color: var(--ink-3); }
 .line-item > b { font-weight: 500; } .line-item .val { min-width: 118px; text-align: right; font-weight: 500; } .line-item .val .faint { font-weight: 400; }
-.mini { flex: none; width: 36px; height: 44px; display: grid; place-items: center; color: var(--ink-2); } .mini svg { width: 17px; height: 17px; } .mini[disabled] { opacity: .25; } .row .mini { margin: 0 -8px 0 0; }
+button.mini { flex: none; width: 36px; height: 44px; display: grid; place-items: center; color: var(--ink-2); } button.mini svg { width: 17px; height: 17px; } .mini[disabled] { opacity: .25; } .row button.mini { margin: 0 -8px 0 0; }
 .card.lines { padding-top: 4px; padding-bottom: 4px; }
 
 .cat-ic { width: 22px; flex: none; display: grid; place-items: center; font-size: 17px; } .cat-ic svg { width: 19px; height: 19px; color: var(--ink-2); }
@@ -186,7 +186,7 @@ button.row:active { background: var(--well-2); }
 .chip.on, .dchip.on, .opt.on, .seg button.on { background: var(--solid); color: var(--on-solid); }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--well-2); border-radius: 22px; padding: 4px; gap: 2px; }
 .seg button { min-height: 40px; padding: 0 6px; border-radius: 18px; font-size: 14px; font-weight: 500; white-space: nowrap; color: var(--ink-2); text-align: center; transition: background-color .15s, color .15s; }
-.seg.mini { flex: none; } .seg.mini button { min-height: 36px; padding: 0 12px; font-size: 13px; }
+.seg.mini { flex: none; } .head .seg.mini { margin: -6px -6px -4px 0; } .seg.mini button { min-height: 36px; padding: 0 12px; font-size: 13px; }
 .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .opts.three { grid-template-columns: repeat(3, 1fr); } .opts > *, .cats > * { min-width: 0; }
 .opts.one { grid-template-columns: 1fr; } .opts.one .opt { text-align: left; padding: 10px 16px; white-space: normal; } .opts.one .opt span { opacity: .7; font-weight: 400; font-size: 13px; }
 .opt { min-height: 46px; padding: 0 10px; border-radius: 18px; background: var(--well-2); font-size: 14px; font-weight: 500; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .opt.add { color: var(--link); background: none; }
@@ -301,12 +301,14 @@ details > summary { cursor: pointer; color: var(--link); font-size: 14px; font-w
 .plan-line, .plan-sun { font-size: 14px; color: var(--ink-2); } .plan-out { margin-top: 12px; } .plan-sun b { color: var(--ink); font-weight: 500; } .plan-head { font-size: 22px; font-weight: 400; letter-spacing: -.02em; } .plan-how { font-size: 13px; margin-top: 12px; }
 :is(#pl-res, #gs-res, #en-res) .plan-out { margin-top: 18px; padding: 16px; border-radius: 22px; background: var(--well-2); }
 .fc-top { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .fc-cell { min-width: 0; min-height: 60px; padding: 9px 12px; border-radius: 18px; background: var(--well-2); } .fc-cell span { display: block; font-size: 12px; color: var(--ink-2); } .fc-cell b { font-size: 17px; font-weight: 500; letter-spacing: -.02em; white-space: nowrap; } .fc-cell small { font-size: 12px; font-weight: 400; color: var(--ink-3); } .fc-cell em { font-style: normal; color: var(--link); }
-.fc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; } .fc-tile { min-width: 0; } .fc-l { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; } .fc-tile .fc-s { display: block; font-size: 12px; color: var(--ink-3); } .fc-tile b { display: block; font-size: 22px; font-weight: 300; letter-spacing: -.035em; }
-.lk { display: inline-block; width: 16px; height: 0; border-top: 2.4px solid var(--accent); } .lk.plan { border-top: 2px dashed var(--ink-2); } .lk.proj { border-top: 2px dotted var(--accent); } .lk.goal { border-top: 1.5px dotted var(--ink-3); } .lk.dot { width: 8px; height: 8px; border: 2px solid var(--pos); border-radius: 4px; }
-.pchart-wrap { margin-top: 14px; } .pchart { width: 100%; height: auto; overflow: visible; } .plegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--ink-2); } .plegend span { display: inline-flex; align-items: center; gap: 6px; }
-.pchart .pgrid { stroke: var(--hair); } .pchart .pt { fill: var(--ink-3); font: 500 9.5px var(--font); } .pchart .pgoal { stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 2 4; } .pchart .ptoday { stroke: var(--ink-3); opacity: .5; }
-.pchart :is(.pexp, .pact, .fplan, .fproj) { fill: none; stroke-linecap: round; stroke-linejoin: round; } .pchart .pact { stroke: var(--accent); stroke-width: 2.4; } .pchart :is(.pexp, .fplan) { stroke: var(--ink-2); stroke-width: 1.8; stroke-dasharray: 5 4; } .pchart .fproj { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 1.5 4.5; }
-.pchart .pdot { fill: var(--sheet); stroke: var(--pos); stroke-width: 2; } .pchart .pdot.last { fill: var(--pos); } .pchart .fend.plan { fill: var(--ink-2); } .pchart .fend.you { fill: var(--accent); }
+@media (max-width: 350px) { .fc-cell { padding: 9px 8px; } .fc-cell b { font-size: 15px; } .fc-cell small { font-size: 11px; } }
+.tg-when { font-size: 13px; color: var(--ink-2); margin: 18px 0 8px; } .tg-when b { font-weight: 500; color: var(--ink); }
+.tg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .tg-col { min-width: 0; font-size: 12px; color: var(--ink-2); } .tg-col > span { display: block; } .tg-col .tg-l { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; } .tg-col b { display: block; margin: 1px 0 2px; font-size: 24px; font-weight: 300; letter-spacing: -.035em; white-space: nowrap; } .tg-col small { font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--ink-3); } .tg-col .link { margin: 0; padding: 4px 0; font-size: 13px; }
+.lk { flex: none; display: inline-block; width: 14px; height: 0; border-top: 2.6px solid var(--accent); } .lk.app { border-top: 2px dashed var(--ink-2); } .lk.real { border-color: var(--real); }
+.pchart-wrap { margin-top: 14px; } .pchart { width: 100%; height: auto; overflow: visible; }
+.pchart .pgrid { stroke: var(--hair); } .pchart .pt { fill: var(--ink-3); font: 500 10px var(--font); } .pchart .pgoal { stroke: var(--ink-3); stroke-width: 1.2; stroke-dasharray: 2 4; } .pchart .ptoday { stroke: var(--ink-3); opacity: .5; }
+.tchart { touch-action: pan-y; -webkit-user-select: none; user-select: none; cursor: crosshair; } .tchart :is(.tapp, .tmine, .treal, .tahead) { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; } .tchart .tapp { stroke: var(--ink-2); stroke-width: 1.8; stroke-dasharray: 5 5; } .tchart .tmine { stroke: var(--accent); } .tchart .treal { stroke: var(--real); stroke-width: 2.6; } .tchart .tahead { stroke: var(--real); stroke-dasharray: .1 5; } .tchart .tcur { display: none; stroke: var(--ink); stroke-width: 1; }
+.tchart .tdot { fill: var(--glass); stroke: var(--real); stroke-width: 1.8; } .tchart .tdot.last { fill: var(--real); stroke: var(--glass); stroke-width: 2; } .tchart .fend { stroke: var(--glass); stroke-width: 2; } .tchart .fend.app { fill: var(--ink-2); } .tchart .fend.mine { fill: var(--accent); } .tchart .fend.real { fill: var(--real); }
 .wspark { width: 100%; height: auto; max-height: 120px; margin-top: 10px; overflow: visible; } .wspark .wline { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; } .wspark .wdot { fill: var(--sheet); stroke: var(--accent); stroke-width: 2; } .wspark .wdot.last { fill: var(--accent); }
 
 /* ---------- training ---------- */

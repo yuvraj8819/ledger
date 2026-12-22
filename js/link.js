@@ -61,6 +61,17 @@ export function applyWhoop(state, link, days, locked = () => false, now = Date.n
   return n;
 }
 
+/** Your goal weight and target pace (kg a week) as set on the dashboard. Null if there's nothing usable. */
+export function goalsFrom(g) {
+  const ok = (v, lo, hi) => (Number(v) >= lo && Number(v) <= hi ? Number(v) : null), goalKg = ok(g?.goalKg, 25, 300), paceKg = ok(g?.paceKg, 0.05, 3);
+  return goalKg || paceKg ? { goalKg, paceKg } : null;
+}
+/** What WHOOP says you burn on a usual day: the average of the last 7 finished days before `today`. */
+export function burnFrom(days, today) {
+  const xs = Object.entries(days || {}).filter(([d, w]) => d < today && d >= addDays(today, -7) && w?.closed && w.burned > 0).map(([, w]) => w.burned);
+  return xs.length ? { kcal: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length), n: xs.length } : null;
+}
+
 /** What the dashboard gets for each day: food, water, weight and training. Never money, people or the passcode. */
 export function payload(state, today) {
   const h = state.health, t = state.training, out = {};

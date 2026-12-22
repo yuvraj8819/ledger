@@ -99,9 +99,9 @@ Diet & food → Body → **Plan my weight goal**. It has two modes: **Reach it b
 
 Under the food card on Today:
 
-- **Daily target, goal weight, you burn:** tap the target or the goal weight to change them. The sheet shows the date you'd reach your goal while you type. A target you set here is also the overeating limit; if a weight plan was setting it, the plan stops setting it. "You burn" is your WHOOP average over the last 7 days, else your weight plan's estimate, else the Body & goal estimate.
-- **App plan vs You:** the app plan is where you'd be eating your target every day since your starting weight. "You" is your real pace: the average of your last 7 finished days with food logged (burn from WHOOP where you entered it, otherwise your usual burn). Each shows the date it reaches your goal and kg a week.
-- **Chart:** the only weight chart in the app. It shows the app plan (blue dashed) against your line from the calories you logged (solid), your weigh-ins (dots), your pace from today onwards (dotted) and the goal line.
+- **Daily target, goal weight, you burn:** tap the target or the goal weight to change them. The sheet shows the date you'd reach your goal while you type. A target you set here is also the overeating limit; if a weight plan was setting it, the plan stops setting it. "You burn" is the average you typed over the last 7 days, else WHOOP's own average from your dashboard, else your weight plan's estimate, else the Body & goal estimate.
+- **The graph** (the only weight chart in the app) has three lines: the **app plan** (dashed: eating your daily target every day since your starting weight), **my target** (blue: your own pace in kg a week) and **actual** (green: your weigh-ins, then dotted where your last 7 days are taking you). Above it are the three weights today and the date each one reaches your goal. Slide a finger along the graph to read any day. **So far** zooms in on what has happened, **To goal** shows the whole way.
+- **My target pace** is set under Target & goal. Without one it follows your weight plan's date, or the pace on your dashboard.
 - **Add calories burned:** today's total from WHOOP or your watch.
 
 ### Weight and calories in & out
@@ -164,7 +164,7 @@ On iPhone, Pay offers GPay, PhonePe and Paytm buttons, because iOS doesn't route
 
 ## Tests
 
-Open http://127.0.0.1:5178/tests/ with the server running. The page runs 126 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
+Open http://127.0.0.1:5178/tests/ with the server running. The page runs 128 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
 
 ## Code map
 
