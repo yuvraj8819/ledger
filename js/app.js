@@ -128,7 +128,7 @@ const money = (p, opts) => `<span class="num money">${rs(p, opts)}</span>`;
 const byId = (list, id) => list.find((x) => x.id === id);
 const nameOf = (list, id) => byId(list, id)?.name || '';
 const today = () => C.isoDate();
-/** The day Health, Food and Training are in: with WHOOP connected it ends when you sleep, not at midnight. */
+/** The day Health, Food and Training are in: with WHOOP connected it changes when WHOOP says you woke up, not at midnight. */
 const lifeToday = () => LK.lifeDay(link);
 const nowTime = () => { const d = new Date(); return `${C.pad(d.getHours())}:${C.pad(d.getMinutes())}`; };
 function fmtTime(t) {
@@ -557,6 +557,7 @@ function openSheet(title, body, { onMount, wide } = {}) {
   requestAnimationFrame(() => { bd.classList.add('show'); sh.classList.add('show'); });
   bd.addEventListener('click', () => closeSheet());
   const rec = { bd, sh };
+  if (!sheetStack.length) ui.moved = null;
   sheetStack.push(rec);
   dragToClose(sh);
   X.play('open');
@@ -1088,6 +1089,8 @@ async function download(name, blob) {
 // Food is logged here. Each finished day is settled into the ledger by health.js: +₹500 for the step
 // goal, and one −₹1,000 if you missed it or overate. Never two penalties on one day.
 const healthDay = () => { const t = lifeToday(); return ui.hday && ui.hday < t ? ui.hday : t; };
+/** Food you were adding to "today" when WHOOP said a new day had begun goes on the new day. */
+const landDay = (d) => (ui.moved?.from === d ? ui.moved.to : d);
 const dayRec = (d) => (state.health.days[d] ||= { steps: null, meals: [] });
 const kcal = (n) => `${nf0.format(n)} kcal`;
 function openHealthDay(d) { ui.tab = 'health'; ui.hday = d; history.replaceState(null, '', '#health'); render(); window.scrollTo(0, 0); }
@@ -1218,13 +1221,13 @@ function dayNav(d, minDate) {
 
 // ---------------------------------------------------------------- dashboard & WHOOP
 const whoopOn = (d) => !!(link?.token && link.since && d >= link.since);
-const settleWhen = () => (whoopOn(lifeToday()) ? 'once you’ve slept' : 'after midnight');
+const settleWhen = () => (link?.token && link.since ? 'once WHOOP says you’re awake' : 'after midnight');
 const linkLine = () => (!link ? 'Get steps from WHOOP by themselves' : !link.token ? 'Needs connecting again' : link.whoop ? 'Connected · steps come from WHOOP' : 'Connected · WHOOP isn’t linked yet');
-/** After midnight but before you've slept: says which day you're in, with a way out if WHOOP hasn't noticed you woke up. */
+/** After midnight but before WHOOP says you're awake: says which day you're in. From noon there's a way out, in case WHOOP missed your sleep. */
 function lateNote(d) {
   if (d !== lifeToday() || d === today()) return '';
   const name = (x) => C.parseDate(x).toLocaleDateString('en-IN', { weekday: 'long' });
-  return `<div class="row" style="cursor:default;margin-bottom:12px"><div class="mid"><div class="t">Still ${name(d)} until you sleep</div><div class="s">Food and steps count for ${name(d)}.</div></div><button class="btn sm ghost" data-act="h-newday">I’ve slept</button></div>`;
+  return `<div class="row" style="cursor:default;margin-bottom:12px"><div class="mid"><div class="t">Still ${name(d)}</div><div class="s" style="white-space:normal">Food, steps and training count for ${name(d)} until WHOOP says you’re awake.</div></div>${new Date().getHours() >= 12 ? '<button class="btn sm ghost" data-act="h-newday">I’ve slept</button>' : ''}</div>`;
 }
 let sendTimer = null, sending = false, pulling = false;
 function sendSoon() { if (!link?.token) return; clearTimeout(sendTimer); sendTimer = setTimeout(() => sendNow(), 1500); }
@@ -1246,6 +1249,7 @@ async function sendNow(opts) {
 async function refreshLink() {
   const l = link; if (!l?.token || pulling) return;
   pulling = true;
+  const was = lifeToday();
   try {
     const r = await LK.getSteps(l);
     if (link === l) {
@@ -1253,6 +1257,7 @@ async function refreshLink() {
       if (r.currentDay) { l.currentDay = r.currentDay; l.since ||= LK.firstDay(state, r.currentDay); }
       const n = LK.applyWhoop(state, l, r.days, dayLock);
       LK.saveLink(l);
+      if (sheetStack.length && lifeToday() !== was) ui.moved = { from: was, to: lifeToday() };
       if (n) S.save(state);
       settleHealth();
       if ((n || ui.day !== today() + lifeToday()) && !sheetStack.length) { if (ui.day !== today() + lifeToday()) ui.hday = null; render(); }
@@ -1265,7 +1270,7 @@ function linkSheet() {
   const time = (ms) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   if (link?.token) {
     const sh = openSheet('Dashboard & WHOOP', `
-      <p class="lead" style="margin-top:0">${link.whoop ? 'Steps come from WHOOP by themselves, and your day ends when you sleep.' : 'Your dashboard is connected. Open it and tap Connect WHOOP to get your steps.'}</p>
+      <p class="lead" style="margin-top:0">${link.whoop ? 'Steps come from WHOOP by themselves, and your day changes when WHOOP says you’re awake.' : 'Your dashboard is connected. Open it and tap Connect WHOOP to get your steps.'}</p>
       <ul class="rule-list"><li><span class="e">↓</span><div>${link.at ? `Steps last checked ${esc(time(link.at))}` : 'Steps not checked yet'}${link.since ? `<br><span class="faint" style="font-size:13px">WHOOP counts from ${esc(fmtDay(link.since))}. Earlier days stay as they are.</span>` : ''}</div></li>
       <li><span class="e">↑</span><div>${link.sentAt ? `Food and training last sent ${esc(time(link.sentAt))}` : 'Food and training not sent yet'}</div></li></ul>
       ${link.error ? `<p class="faint" style="margin:10px 2px 0">${esc(link.error)}</p>` : ''}
@@ -1519,7 +1524,7 @@ function foodSheet(d, meal) {
     if (!m.name) return warn('Say what you ate');
     if (raw === '' && !m.cheat) return warn('Add the calories (a guess is fine)');
     if (!Number.isFinite(m.kcal) || m.kcal < 0 || m.kcal > 10000) m.kcal = 0;
-    const rec = dayRec(d);
+    const rec = dayRec(meal ? d : landDay(d));
     if (meal) Object.assign(rec.meals.find((x) => x.id === meal.id), m);
     else rec.meals.push({ ...m, id: S.uid() });
     closeAllSheets();
@@ -1566,8 +1571,8 @@ document.addEventListener('click', (ev) => {
     case 'h-connect': connectSheet(); break;
     case 'h-link': linkSheet(); break;
     case 'h-newday': {
-      link.started = today(); LK.saveLink(link); catchUp(); render();
-      toast(`${C.parseDate(today()).toLocaleDateString('en-IN', { weekday: 'long' })} started`, { label: 'Undo', run: () => { delete link.started; LK.saveLink(link); catchUp(); render(); } });
+      link.woke = today(); LK.saveLink(link); catchUp(); render();
+      toast(`${C.parseDate(today()).toLocaleDateString('en-IN', { weekday: 'long' })} started`, { label: 'Undo', run: () => { delete link.woke; LK.saveLink(link); catchUp(); render(); } });
       break;
     }
     case 'h-shift': { const n = C.addDays(healthDay(), Number(el.dataset.n)); ui.hday = n >= lifeToday() ? null : n; ui.fresh = false; render(); break; }
@@ -2376,11 +2381,11 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
     const item = { name: food.brand && !food.name.includes(food.brand) ? `${food.name} · ${food.brand}` : food.name, ref: food.id, src: food.source, amount: N.amountLabel(food, amt) + (mixed ? ' · ingredients changed' : ''), ...amt, ...n, kcal: n.kcal || 0, mix: mixed ? a.mix.map((f) => Math.round(f * 1000) / 1000) : undefined };
     if (a.useG) item.g = a.g; else if (food.serving?.g) item.g = Math.round(food.serving.g * a.servings);
     if (mode === 'build') { closeSheet(); closeSheet(); onPick?.(item); return; }
-    const rec = dayRec(day);
+    const to = existing ? day : landDay(day), rec = dayRec(to);
     if (existing) Object.assign(rec.meals.find((x) => x.id === existing.id), item, { time: a.time, cheat: a.cheat });
     else rec.meals.push({ ...item, id: S.uid(), time: a.time, cheat: a.cheat });
     closeAllSheets();
-    if (!existing && day !== healthDay()) ui.hday = day;
+    if (!existing && to !== healthDay()) ui.hday = to;
     if (!existing && ui.tab === 'meals') { ui.tab = 'food'; history.replaceState({ tab: 'food' }, '', '#food'); }
     healthCommit(existing ? 'Saved' : `${food.name} · ${kcal(item.kcal)} added`);
   });

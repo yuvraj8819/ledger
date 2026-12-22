@@ -832,18 +832,22 @@ test('training: days before you started using Training are not counted as absent
 const LINK = (o = {}) => ({ url: 'https://x.workers.dev', token: 't', since: '2026-12-20', currentDay: '2026-12-21', at: new Date(2026, 11, 22, 0, 30).getTime(), sent: {}, ...o });
 const AT = (d, h, m = 0) => new Date(2026, 11, d, h, m);
 const HS = (days = {}) => { const s = base(); Object.assign(s.health, { enabled: true, startDate: '2026-12-15', days }); H.ensureTags(s); return s; };
-test('link: 3 a.m. is still yesterday until WHOOP says you slept', () => {
+test('link: the day only changes when WHOOP says you woke up', () => {
   eq(LK.lifeDay(LINK(), AT(22, 3)), '2026-12-21'); eq(LK.lifeDay(LINK(), AT(21, 23)), '2026-12-21');
-  eq(LK.lifeDay(LINK({ currentDay: '2026-12-22' }), AT(22, 3)), '2026-12-22', 'slept');
-  eq(LK.lifeDay(LINK({ started: '2026-12-22' }), AT(22, 8)), '2026-12-22', 'started by hand');
-  eq(LK.lifeDay(LINK(), AT(22, 12)), '2026-12-22', 'never past noon');
-  eq(LK.lifeDay(LINK({ currentDay: '2026-12-19' }), AT(22, 3)), '2026-12-22', 'stale answer');
-  eq(LK.lifeDay(null, AT(22, 3)), '2026-12-22', 'not connected'); eq(LK.lifeDay(LINK({ token: null }), AT(22, 3)), '2026-12-22');
+  eq(LK.lifeDay(LINK({ currentDay: '2026-12-22' }), AT(22, 3)), '2026-12-22', 'woke up');
+  eq(LK.lifeDay(LINK(), AT(22, 12)), '2026-12-21', 'noon changes nothing'); eq(LK.lifeDay(LINK(), AT(22, 23, 59)), '2026-12-21');
+  eq(LK.lifeDay(LINK({ since: '2026-12-22' }), AT(22, 5)), '2026-12-21', 'also on the night you connect');
+  eq(LK.lifeDay(LINK({ woke: '2026-12-22' }), AT(22, 13)), '2026-12-22', 'started by hand'); eq(LK.lifeDay(LINK({ started: '2026-12-22' }), AT(22, 5)), '2026-12-21', 'an old tap is forgotten');
+  eq(LK.lifeDay(LINK({ currentDay: '2026-12-20', at: AT(21, 9).getTime() }), AT(22, 1)), '2026-12-21', 'not asked since midnight');
+  eq(LK.lifeDay(LINK({ currentDay: '2026-12-19' }), AT(22, 3)), '2026-12-22', 'WHOOP is days behind');
+  eq(LK.lifeDay(LINK({ at: AT(21, 22).getTime() }), AT(23, 1)), '2026-12-23', 'unreachable for a day');
+  eq(LK.lifeDay(null, AT(22, 3)), '2026-12-22', 'not connected'); eq(LK.lifeDay(LINK({ token: null }), AT(22, 3)), '2026-12-22'); eq(LK.lifeDay(LINK({ since: null, currentDay: null }), AT(22, 3)), '2026-12-22');
 });
-test('link: nothing settles after midnight until WHOOP has been asked', () => {
+test('link: nothing settles until WHOOP says the day is over', () => {
   eq(LK.settleDay(LINK({ at: AT(21, 22).getTime(), currentDay: '2026-12-20' }), AT(22, 1)), '2026-12-21');
-  eq(LK.settleDay(LINK({ currentDay: '2026-12-22' }), AT(22, 8)), '2026-12-22');
-  eq(LK.settleDay(LINK({ at: AT(21, 22).getTime() }), AT(22, 13)), '2026-12-22'); eq(LK.settleDay(null, AT(22, 1)), '2026-12-22');
+  eq(LK.settleDay(LINK({ currentDay: '2026-12-22' }), AT(22, 8)), '2026-12-22'); eq(LK.settleDay(LINK(), AT(22, 15)), '2026-12-21');
+  eq(LK.settleDay(LINK({ at: AT(19, 22).getTime() }), AT(22, 13)), '2026-12-21', 'waits to be asked'); eq(LK.settleDay(null, AT(22, 1)), '2026-12-22');
+  eq(LK.settleDay(LINK({ since: '2026-12-22' }), AT(22, 5)), '2026-12-22', 'a day settled before you connected stays settled');
 });
 test('link: a WHOOP day is fined only once WHOOP closes it', () => {
   const s = HS(), l = LINK();

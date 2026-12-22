@@ -22,20 +22,21 @@ export function parsePair(text, { local = false } = {}) {
 }
 
 /**
- * The day Health, Food and Training are in. Without WHOOP it's the calendar day. With WHOOP the day lasts until
- * you sleep, so 3 a.m. still counts for yesterday. It never runs past noon, and "Start the new day" ends it by hand.
+ * The day Health, Food and Training are in. Without WHOOP it's the calendar day. With WHOOP the day only changes
+ * once WHOOP says you woke up, however late that is. Until WHOOP has been asked since midnight, it's still yesterday.
+ * If WHOOP is a whole day behind or can't be reached for that long (strap off, no internet), the calendar takes over.
  */
 export function lifeDay(link, now = new Date()) {
   const cal = isoDate(now), before = addDays(cal, -1);
-  if (!link?.token || !link.since || link.currentDay !== before || before < link.since) return cal;
-  return link.started === cal || now.getHours() >= 12 ? cal : before;
+  if (!link?.token || !link.since || link.woke === cal) return cal;
+  return link.currentDay === before || (link.currentDay < before && link.at && isoDate(new Date(link.at)) === before) ? before : cal;
 }
 
-/** The day the money rules treat as unfinished. Before noon, until WHOOP has been asked since midnight, yesterday waits: you may still be in it. */
+/** The day the money rules treat as unfinished: the day you're in, and yesterday too until WHOOP has been asked. Days settled before you connected stay settled. */
 export function settleDay(link, now = new Date()) {
-  const cal = isoDate(now), before = addDays(cal, -1);
-  const asked = link?.at && isoDate(new Date(link.at)) === cal;
-  return link?.token && link.since && before >= link.since && now.getHours() < 12 && link.started !== cal && !asked ? before : lifeDay(link, now);
+  const cal = isoDate(now), asked = link?.at && isoDate(new Date(link.at)) === cal;
+  const d = link?.token && link.since && link.woke !== cal && !asked ? addDays(cal, -1) : lifeDay(link, now);
+  return link?.since > d ? link.since : d;
 }
 
 const settled = (state, d) => !!state.health.days[d]?.rules || state.entries.some((e) => e.health?.day === d);

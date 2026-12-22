@@ -157,7 +157,7 @@ Motion is off when the phone has "reduce motion" turned on. Switching tabs only 
 Health → Setup → **Dashboard & WHOOP** connects Balance to your own private health dashboard, a separate project. Copy a code there and paste it here.
 
 - **Steps come from WHOOP by themselves**, checked on open, on return and every 5 minutes.
-- **The day ends when you sleep, not at midnight**, for Health, Diet & food and Training. At 3 a.m. it's still the day you started. Money entries keep the calendar date. If WHOOP hasn't noticed you woke up, tap **I've slept**. The old day never runs past noon.
+- **The day changes when WHOOP says you woke up, not at midnight**, for Health, Diet & food and Training, however late that is. Money entries keep the calendar date. If WHOOP missed your sleep, an **I've slept** button appears from noon. If WHOOP falls a whole day behind (strap off, no internet), the calendar takes over.
 - **Settling:** a day under the step goal is fined only once WHOOP closes it. Days before you connected, days already settled and final counts you typed don't change.
 - **What's sent:** food, water, weight, training and your weekly gym plan. Never money, people or the passcode. The key is kept apart from your data, so it isn't in backups. One device can be connected at a time.
 
