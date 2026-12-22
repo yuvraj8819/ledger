@@ -787,6 +787,16 @@ test('training: sets, volume, best 1RM, last time carried forward, personal reco
   eq(T.personalRecords(t, '2026-12-21').map((p) => p.top), [{ kg: 65, reps: 8 }]);
   eq(T.e1rm(100, 1), 100); eq(T.e1rm(0, 10), 0);
 });
+test('training: Thursday repeats Monday and Friday repeats Tuesday, unless you changed them', () => {
+  const d = T.defaultTraining().plan; eq([d[4], d[5]], [d[1], d[2]]);
+  const id = (n) => EX.EXERCISES.find((e) => e.name === n).id, old = { ...d, 4: { focus: ['chest', 'triceps'], exercises: ['Incline Barbell Bench Press', 'Dumbbell Bench Press', 'Pec Deck', 'Low to High Cable Fly', 'Close-Grip Bench Press', 'Overhead Dumbbell Extension', 'Triceps Pushdown (Bar)'].map(id) } };
+  const mine = { ...old, 1: { focus: ['chest', 'triceps'], exercises: [id('Pec Deck'), id('Push-Up')] } };
+  eq(EX.repeatWeek(mine)[4], mine[1]); eq(EX.repeatWeek(mine)[4].exercises === mine[1].exercises, false, 'a copy, not shared');
+  const own = { ...mine, 4: { focus: ['chest', 'triceps'], exercises: [id('Push-Up')] } }; eq(EX.repeatWeek(own)[4], own[4], 'your own Thursday stays');
+  eq(EX.repeatWeek({ ...old, 1: { focus: ['legs'], exercises: [id('Leg Press')] } })[4], old[4], 'different muscles stay');
+  eq(EX.repeatWeek(EX.repeatWeek(mine)), EX.repeatWeek(mine));
+  eq([T.twinDays(d, 1), T.twinDays(d, 5), T.twinDays(d, 3), T.twinDays(d, 0)], [[4], [2], [], []]);
+});
 test('training: present, absent, injury, rest; attendance you set wins', () => {
   const t = T.defaultTraining(), now = '2026-12-19';
   eq(T.dayStatus(t, { injury: true }, '2026-12-15', now), 'injury');
@@ -868,6 +878,13 @@ test('link: the dashboard gets food and training, never money', () => {
   eq([d.kcal, d.protein, d.goalKcal, d.training.sets, d.attendance], [400, 20, 2000, 1, 'present']);
   for (const x of ['77777', 'secret', 'hash', 'Aman']) eq(txt.includes(x), false, x);
   const c = LK.changed(p, {}); eq(Object.keys(c.days), ['2026-12-21']); eq(LK.changed(p, c.marks).days, {}); eq(LK.changed({}, c.marks).days, { '2026-12-21': {} });
+});
+test('training: a day set up ahead is planned, not done, and reaches the dashboard', () => {
+  const t = T.defaultTraining(), day = '2026-12-24', now = '2026-12-22'; t.sessions[day] = T.newSession(t, day); t.sessions[day].items.length = 2;
+  eq([T.dayStatus(t, {}, day, now), T.dayStatus(t, {}, day, day)], ['planned', 'planned']);
+  const p = LK.planPayload(t, now); eq([Object.keys(p.days), p.days[day].exercises.length, p.days[day].label], [[day], 2, 'Chest & Triceps']);
+  eq([LK.planPayload(t, '2026-12-25').days, LK.planPayload(T.defaultTraining(), now).days], [undefined, undefined]);
+  eq(LK.payload({ health: { ...HS({}).health }, training: t }, now)[day], undefined);
 });
 test('link: the weekly gym plan goes with exercise names', () => {
   const p = LK.planPayload(T.defaultTraining()); eq(Object.keys(p).length, 7); eq([p[0].rest, p[1].label, p[1].rest], [true, 'Chest & Triceps', false]); eq(p[1].exercises.length > 2 && p[1].exercises.every((e) => e.name && e.muscle), true);

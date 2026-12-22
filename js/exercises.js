@@ -288,21 +288,36 @@ export const MUSCLE_LABEL = { chest: 'Chest', back: 'Back', shoulders: 'Shoulder
 export const TYPE_LABEL = { weights: 'Weights', bodyweight: 'Bodyweight', timed: 'Hold', cardio: 'Cardio', functional: 'Functional', mobility: 'Yoga & mobility' };
 
 const id = (n) => `ex:${slug(n)}`;
+/** What Thursday and Friday had built in before 2.11, when they didn't repeat Monday and Tuesday. */
+const OLD_SECOND = {
+  4: ['Incline Barbell Bench Press', 'Dumbbell Bench Press', 'Pec Deck', 'Low to High Cable Fly', 'Close-Grip Bench Press', 'Overhead Dumbbell Extension', 'Triceps Pushdown (Bar)'],
+  5: ['Pull-Up', 'T-Bar Row', 'Chest-Supported Dumbbell Row', 'Close-Grip Lat Pulldown', 'Face Pull', 'Preacher Curl', 'Cable Curl', 'Concentration Curl'],
+};
+/** Gives Thursday your Monday exercises and Friday your Tuesday ones, unless you've already changed that day yourself or the muscles differ. */
+export function repeatWeek(plan) {
+  const out = { ...plan };
+  for (const [from, to] of [[1, 4], [2, 5]]) {
+    const a = plan[from], b = plan[to];
+    if (a?.exercises?.length && b && [...a.focus].sort().join() === [...b.focus].sort().join() && b.exercises.join() === OLD_SECOND[to].map(id).join()) out[to] = { focus: [...a.focus], exercises: [...a.exercises] };
+  }
+  return out;
+}
+
 /**
  * The default week, as asked: Monday chest & triceps, Tuesday back & biceps, Wednesday legs, Thursday chest & triceps,
- * Friday back & biceps, Saturday shoulders & arms, Sunday rest. The second chest and back days use different
- * exercises from the first, so each muscle gets two angles a week. Keys are JS weekdays (0 = Sunday).
+ * Friday back & biceps, Saturday shoulders & arms, Sunday rest. Thursday repeats Monday's exercises and Friday
+ * repeats Tuesday's. Keys are JS weekdays (0 = Sunday).
  */
 export function defaultPlan() {
-  return {
+  return repeatWeek({
     1: { focus: ['chest', 'triceps'], exercises: ['Barbell Bench Press', 'Incline Dumbbell Press', 'Machine Chest Press', 'Cable Crossover (high to low)', 'Triceps Pushdown (Rope)', 'Overhead Cable Extension', 'Skull Crusher (EZ Bar)'].map(id) },
     2: { focus: ['back', 'biceps'], exercises: ['Lat Pulldown', 'Barbell Row', 'Seated Cable Row', 'One-Arm Dumbbell Row', 'Straight-Arm Pulldown', 'Barbell Curl', 'Incline Dumbbell Curl', 'Hammer Curl'].map(id) },
     3: { focus: ['legs'], exercises: ['Back Squat', 'Leg Press', 'Romanian Deadlift', 'Leg Extension', 'Lying Leg Curl', 'Standing Calf Raise'].map(id) },
-    4: { focus: ['chest', 'triceps'], exercises: ['Incline Barbell Bench Press', 'Dumbbell Bench Press', 'Pec Deck', 'Low to High Cable Fly', 'Close-Grip Bench Press', 'Overhead Dumbbell Extension', 'Triceps Pushdown (Bar)'].map(id) },
-    5: { focus: ['back', 'biceps'], exercises: ['Pull-Up', 'T-Bar Row', 'Chest-Supported Dumbbell Row', 'Close-Grip Lat Pulldown', 'Face Pull', 'Preacher Curl', 'Cable Curl', 'Concentration Curl'].map(id) },
+    4: { focus: ['chest', 'triceps'], exercises: OLD_SECOND[4].map(id) },
+    5: { focus: ['back', 'biceps'], exercises: OLD_SECOND[5].map(id) },
     6: { focus: ['shoulders', 'arms'], exercises: ['Seated Dumbbell Shoulder Press', 'Lateral Raise', 'Rear Delt Fly', 'Dumbbell Shrug', 'EZ-Bar Curl', 'Hammer Curl', 'Triceps Pushdown (Rope)', 'Overhead Dumbbell Extension'].map(id) },
     0: { focus: [], exercises: [] }, // rest
-  };
+  });
 }
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();

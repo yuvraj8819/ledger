@@ -27,6 +27,13 @@ export function focusLabel(pd) {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} & ${names.at(-1)}` : names[0];
 }
 
+/** Other weekdays that train the same muscles, like Monday and Thursday for chest & triceps. */
+export function twinDays(plan, w) {
+  const key = (p) => [...(p?.focus || [])].sort().join(), k = key(plan[w]);
+  return k ? DAYS.map(([x]) => x).filter((x) => x !== w && key(plan[x]) === k) : [];
+}
+export const sameExercises = (a, b) => (a?.exercises || []).join() === (b?.exercises || []).join();
+
 /** How an exercise is logged: weight × reps, reps (+ extra kg), seconds held, or minutes for cardio and yoga. */
 export function logKind(ex) {
   if (!ex) return 'weights';

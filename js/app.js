@@ -1238,7 +1238,7 @@ async function sendNow(opts) {
   const l = link; if (!l?.token) return;
   if (sending) return sendSoon();
   sending = true;
-  try { const n = await LK.send(l, LK.payload(state, lifeToday()), { ...opts, plan: LK.planPayload(state.training) }); if (link === l && n) { l.sentAt = Date.now(); delete l.error; LK.saveLink(l); } } catch (err) { linkFailed(l, err); }
+  try { const n = await LK.send(l, LK.payload(state, lifeToday()), { ...opts, plan: LK.planPayload(state.training, lifeToday()) }); if (link === l && n) { l.sentAt = Date.now(); delete l.error; LK.saveLink(l); } } catch (err) { linkFailed(l, err); }
   sending = false;
   if (link !== l) LK.saveLink(link); // disconnected or replaced while this was on its way
 }
@@ -2613,16 +2613,21 @@ function trainView() {
       <button class="dchip ${st === 'present' ? 'on pos' : ''}" data-act="t-att" data-v="present" data-d="${d}">✓ Present</button>
       ${hurt ? '' : `<button class="dchip ${st === 'absent' ? 'on neg' : ''}" data-act="t-att" data-v="absent" data-d="${d}">✗ Absent</button>`}
       <button class="dchip ${hurt ? 'on' : ''}" aria-pressed="${hurt}" data-act="h-injury" data-d="${d}">🩹 Injured</button></div>`;
+  const n = (s ? s.items : pd.exercises).length, count = `${n} exercise${n === 1 ? '' : 's'}`, every = T.DAYS.find((x) => x[0] === T.weekday(d))[1];
   const head = `<section class="card t-head ${hurt ? 'inj' : ''}"><div class="eyebrow">${hurt ? '🩹 Injury day · ' : ''}${future ? 'Coming up' : rest ? 'Planned' : d === now ? "Today's plan" : 'Plan'}</div>
     <div class="t-big">${esc(T.focusLabel(pd))}</div>
-    <div class="s faint">${st === 'absent' ? 'Marked absent.' : st === 'present' ? 'Marked present.' : rest ? 'Recover: walk, stretch, sleep.' : hurt ? `${pd.exercises.length} exercises. Train only if it feels okay: a day off won't count as absent.` : `${pd.exercises.length} exercises`}</div>${att}</section>`;
+    <div class="s faint">${st === 'absent' ? 'Marked absent.' : st === 'present' ? 'Marked present.' : rest ? 'Recover: walk, stretch, sleep.' : hurt ? `${count}. Train only if it feels okay: a day off won't count as absent.` : future && s ? `${count}, changed for this day only` : count}</div>${att}</section>`;
   if (!s) {
     if (st === 'absent') return nav + head;
     const list = pd.exercises.map((id) => { const ex = exOf(id), last = T.lastPerformance(t, id, d), kind = T.logKind(ex);
       return `<div class="row" style="cursor:default"><div class="ic">${I.dumbbell}</div><div class="mid"><div class="t">${esc(ex?.name || id)}</div><div class="s">${last ? `Last ${esc(fmtDay(last.date))}: ${esc(kind === 'cardio' ? `${last.min || 0} min` : T.setLine(last.sets, kind))}` : esc(T.muscleLabel(ex?.muscle))}</div></div></div>`; }).join('');
     return `${nav}${head}
       ${list ? `<div class="list" style="margin-top:12px">${list}</div>` : ''}
-      ${future ? '' : tBtnRow(rest ? `<button class="btn ghost" data-act="t-start" data-empty="1">Train anyway</button>` : `<button class="btn accent" data-act="t-start">Start workout</button><button class="btn ghost" data-act="t-planday" data-w="${T.weekday(d)}">Edit plan</button>`)}`;
+      ${future ? tBtnRow(`<button class="btn accent" data-act="t-start" ${rest ? 'data-empty="1"' : ''}>${rest ? 'Add a workout' : 'Edit this day'}</button><button class="btn ghost" data-act="t-planday" data-w="${T.weekday(d)}">Edit every ${every}</button>`) : tBtnRow(rest ? `<button class="btn ghost" data-act="t-start" data-empty="1">Train anyway</button>` : `<button class="btn accent" data-act="t-start">Start workout</button><button class="btn ghost" data-act="t-planday" data-w="${T.weekday(d)}">Edit plan</button>`)}`;
+  }
+  if (future) { // set up ahead: same cards, but nothing to tick yet
+    return `${nav}${head}${s.items.map((it, i) => exCard(it, i, d, true)).join('')}
+      ${tBtnRow(`<button class="btn accent" data-act="t-add">${I.plus} Add exercise</button><button class="btn ghost" data-act="t-unplan">Back to my plan</button>`)}`;
   }
   const ss = T.sessionStats(t, s, bodyKg()), prs = T.personalRecords(t, d);
   const sum = `<section class="card t-sum"><div class="tg-grid">
@@ -2635,7 +2640,7 @@ function trainView() {
     ${tBtnRow(`<button class="btn ghost" data-act="t-add">${I.plus} Add exercise</button>${s.finished ? '' : `<button class="btn accent" data-act="t-finish">Finish workout</button>`}`)}`;
 }
 
-function exCard(item, i, d) {
+function exCard(item, i, d, ahead = false) {
   const t = TR(), ex = exOf(item.ex), kind = T.logKind(ex), last = T.lastPerformance(t, item.ex, d), st = T.itemStats(item, ex);
   const inp = (j, f, label, val) => `<label class="t-in"><input class="num" inputmode="decimal" enterkeyhint="next" value="${val ?? ''}" placeholder="–" data-ti="${i}" data-ts="${j}" data-tf="${f}" aria-label="${label}"><span>${label}</span></label>`;
   const lastTxt = last ? ` · last: ${kind === 'cardio' ? `${last.min || 0} min${last.km ? `, ${last.km} km` : ''}` : T.setLine(last.sets, kind)}` : '';
@@ -2643,13 +2648,13 @@ function exCard(item, i, d) {
     <button class="x" data-act="t-rmex" data-i="${i}" aria-label="Remove exercise">${I.x}</button></div>`;
   if (kind === 'cardio') {
     return `<section class="card t-ex ${item.done ? 'done' : ''}">${head}<div class="t-cardio">${inp(-1, 'min', 'min', item.min)}${ex?.type === 'cardio' ? inp(-1, 'km', 'km', item.km) : ''}${inp(-1, 'kcal', 'kcal (optional)', item.kcal)}</div>
-      <button class="dchip ${item.done ? 'on pos' : ''}" data-act="t-done" data-i="${i}" data-s="-1" style="margin-top:10px">✓ Done</button></section>`;
+      ${ahead ? '' : `<button class="dchip ${item.done ? 'on pos' : ''}" data-act="t-done" data-i="${i}" data-s="-1" style="margin-top:10px">✓ Done</button>`}</section>`;
   }
   const cols = kind === 'timed' ? [['sec', 'sec']] : kind === 'bodyweight' ? [['reps', 'reps'], ['kg', '+kg']] : [['kg', 'kg'], ['reps', 'reps']];
-  const rows = (item.sets || []).map((s, j) => `<div class="t-set ${s.done ? 'done' : ''}" style="--c:${cols.length}"><span class="n">${j + 1}</span>${cols.map(([f, l]) => inp(j, f, l, s[f])).join('')}
-      <button class="t-tick ${s.done ? 'on' : ''}" data-act="t-done" data-i="${i}" data-s="${j}" aria-label="Set ${j + 1} done">${I.check}</button>
+  const rows = (item.sets || []).map((s, j) => `<div class="t-set ${s.done ? 'done' : ''} ${ahead ? 'ahead' : ''}" style="--c:${cols.length}"><span class="n">${j + 1}</span>${cols.map(([f, l]) => inp(j, f, l, s[f])).join('')}
+      ${ahead ? '' : `<button class="t-tick ${s.done ? 'on' : ''}" data-act="t-done" data-i="${i}" data-s="${j}" aria-label="Set ${j + 1} done">${I.check}</button>`}
       <button class="t-del" data-act="t-rmset" data-i="${i}" data-s="${j}" aria-label="Remove set ${j + 1}">${I.x}</button></div>`).join('');
-  const stat = st.sets ? `${st.sets} set${st.sets === 1 ? '' : 's'}${st.volume ? ` · ${nf0.format(st.volume)} kg` : ''}${st.best ? ` · best ≈ ${st.best} kg 1RM` : ''}` : 'Tick a set when you finish it';
+  const stat = st.sets ? `${st.sets} set${st.sets === 1 ? '' : 's'}${st.volume ? ` · ${nf0.format(st.volume)} kg` : ''}${st.best ? ` · best ≈ ${st.best} kg 1RM` : ''}` : ahead ? `${item.sets.length} set${item.sets.length === 1 ? '' : 's'} planned` : 'Tick a set when you finish it';
   return `<section class="card t-ex ${st.done ? 'done' : ''}">${head}<div class="t-sets">${rows}</div>
     <div class="t-ex-foot"><button class="link" data-act="t-addset" data-i="${i}">+ Add set</button><span class="faint">${esc(stat)}</span></div></section>`;
 }
@@ -2657,11 +2662,12 @@ function exCard(item, i, d) {
 function tplanView() {
   const t = TR(), now = lifeToday(), wd = T.weekday(now);
   const rows = T.DAYS.map(([w, name]) => { const pd = t.plan[w] || { focus: [], exercises: [] };
+    const same = T.twinDays(t.plan, w).filter((x) => T.sameExercises(t.plan[x], pd)).map((x) => T.DAYS.find((q) => q[0] === x)[1].slice(0, 3)).join(' & ');
     return `<button class="row ${w === wd ? 'today' : ''}" data-act="t-planday" data-w="${w}"><div class="ic t-dayic">${name.slice(0, 3)}</div>
-      <div class="mid"><div class="t">${esc(name)}${w === wd ? ' <span class="tag ok">today</span>' : ''}</div><div class="s">${esc(T.focusLabel(pd))}${T.isRest(pd) ? '' : ` · ${pd.exercises.length} exercises`}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
+      <div class="mid"><div class="t">${esc(name)}${w === wd ? ' <span class="tag ok">today</span>' : ''}${same ? ` <span class="tag">same as ${same}</span>` : ''}</div><div class="s">${esc(T.focusLabel(pd))}${T.isRest(pd) ? '' : ` · ${pd.exercises.length} exercises`}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
   return `<div class="section-head" style="margin-top:4px"><h2>Your week</h2></div>
     <div class="list">${rows}</div>
-    <p class="faint" style="font-size:12.5px;margin:12px 4px 0">Tap a day to change its muscles and exercises. ${E.EXERCISES.length} exercises built in: weights, bodyweight, cardio, functional, yoga and mobility.</p>
+    <p class="faint" style="font-size:12.5px;margin:12px 4px 0">Tap a day to change its muscles and exercises. To change one date only, open it in Today with the arrows. ${E.EXERCISES.length} exercises built in: weights, bodyweight, cardio, functional, yoga and mobility.</p>
     ${tBtnRow(`<button class="btn ghost" data-act="t-reset">Reset to my split</button><button class="btn ghost" data-act="t-progress">Exercise progress</button>`)}`;
 }
 
@@ -2670,7 +2676,7 @@ function thistView() {
   const week = Array.from({ length: 7 }, (_, k) => T.addDay(ws, k)).map((d, k) => { const st = T.dayStatus(t, hd[d], d, now);
     return `<button class="t-pill ${st} ${d === now ? 'now' : ''}" data-act="t-open" data-d="${d}" aria-label="${esc(fmtDay(d))}: ${STATUS[st][0]}"><b>${'MTWTFSS'[k]}</b><i>${st === 'present' ? '✓' : st === 'absent' ? '✗' : st === 'injury' ? '🩹' : st === 'rest' ? '–' : '·'}</i></button>`; }).join('');
   const m0 = `${C.monthKey(now)}-01`, ms = T.attendanceSummary(t, hd, m0, now, now);
-  const monthSessions = Object.keys(t.sessions).filter((d) => d >= m0 && d <= now);
+  const monthSessions = Object.keys(t.sessions).filter((d) => d >= m0 && d <= now && T.sessionStats(t, t.sessions[d], bodyKg()).exercises);
   const lifted = monthSessions.reduce((sum, d) => sum + T.sessionStats(t, t.sessions[d], bodyKg()).volume, 0);
   const days = [...new Set([...Object.keys(t.sessions), ...Object.keys(t.attendance)])].filter((d) => d <= now).sort().reverse().slice(0, 40);
   const rows = days.map((d) => { const s = t.sessions[d], st = T.dayStatus(t, hd[d], d, now), ss = s ? T.sessionStats(t, s, bodyKg()) : null, pr = s ? T.personalRecords(t, d).length : 0;
@@ -2719,7 +2725,11 @@ function pickExercise(onPick, { title = 'Add exercise' } = {}) {
 
 function planDaySheet(w) {
   const t = TR(), name = T.DAYS.find((x) => x[0] === w)[1];
-  const pd = JSON.parse(JSON.stringify(t.plan[w] || { focus: [], exercises: [] }));
+  const copy = (x) => JSON.parse(JSON.stringify(x)), pd = copy(t.plan[w] || { focus: [], exercises: [] });
+  // a day with the same muscles can be saved along with this one: on by default while the two match
+  const twins = T.twinDays(t.plan, w), muscles = [...pd.focus].sort().join(), twinNames = twins.map((x) => T.DAYS.find((q) => q[0] === x)[1]).join(' & ');
+  let both = twins.length > 0 && twins.every((x) => T.sameExercises(t.plan[x], pd));
+  const offer = () => twins.length > 0 && [...pd.focus].sort().join() === muscles;
   const body = () => `<div class="eyebrow label" style="margin-top:0">Muscles</div>
     <div class="chips wrap">${Object.entries(E.GROUPS).map(([k, g]) => `<button class="chip ${pd.focus.includes(k) ? 'on' : ''}" data-pf="${k}">${g.label}</button>`).join('')}<button class="chip ${T.isRest(pd) ? 'on' : ''}" data-prest>Rest day</button></div>
     <div class="section-head"><h2>Exercises</h2><button class="link" data-padd>+ Add</button></div>
@@ -2727,7 +2737,8 @@ function planDaySheet(w) {
         <button class="btn sm ghost" data-pmv="${i}:-1" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="btn sm ghost" data-pmv="${i}:1" aria-label="Move down" ${i < pd.exercises.length - 1 ? '' : 'disabled'}>↓</button><button class="btn sm danger" data-prm="${i}" aria-label="Remove">${I.trash}</button></div>`).join('')}</div>`
       : `<p class="faint" style="font-size:13.5px;margin:0 4px">${pd.focus.length ? 'No exercises yet. Add them, or fill in suggestions for these muscles.' : 'A rest day. Pick muscles to make it a training day.'}</p>`}
     ${pd.focus.length ? `<button class="btn ghost" data-psug style="margin-top:12px">${I.sparkle} Suggest exercises for ${esc(T.focusLabel(pd))}</button>` : ''}
-    <div class="btn-row"><button class="btn accent" data-psave>Save ${esc(name)}</button></div>`;
+    ${offer() ? `<div class="check ${both ? 'on' : ''}" data-pboth style="margin-top:14px"><span class="box">${both ? I.check : ''}</span><div><div class="t">Save to ${esc(twinNames)} too</div><div class="s">Keeps your ${esc(T.focusLabel(pd))} days the same.</div></div></div>` : ''}
+    <div class="btn-row"><button class="btn accent" data-psave>Save ${esc(name)}${offer() && both ? ` & ${esc(twinNames)}` : ''}</button></div>`;
   const sh = openSheet(name, body()); const el = $('.sheet-body', sh);
   const redraw = () => { const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; };
   sh.addEventListener('click', (ev) => {
@@ -2741,7 +2752,11 @@ function planDaySheet(w) {
       for (const m of want) for (const e of E.EXERCISES.filter((x) => x.muscle === m && (x.type === 'weights' || m === 'cardio')).slice(0, m === 'cardio' ? 2 : 3)) if (!pd.exercises.includes(e.id)) pd.exercises.push(e.id);
       return redraw();
     }
-    if (ev.target.closest('[data-psave]')) { t.plan[w] = pd; closeSheet(); commit(`${name} saved: ${T.focusLabel(pd)}`); }
+    if (ev.target.closest('[data-pboth]')) { both = !both; return redraw(); }
+    if (ev.target.closest('[data-psave]')) {
+      const too = offer() && both; t.plan[w] = pd; if (too) for (const x of twins) t.plan[x] = copy(pd);
+      closeSheet(); commit(`${name}${too ? ` & ${twinNames}` : ''} saved: ${T.focusLabel(pd)}`);
+    }
   });
 }
 
@@ -2769,7 +2784,9 @@ document.addEventListener('click', async (ev) => {
   switch (el.dataset.act) {
     case 't-shift': { const n = C.addDays(trainDay(), Number(el.dataset.n)); ui.tday = n === lifeToday() ? null : n; render(); break; }
     case 't-open': closeAllSheets(); ui.tday = d === lifeToday() ? null : d; if (ui.tab !== 'train') openTab('train'); else { render(); window.scrollTo(0, 0); } break;
-    case 't-start': { if (!ensureSession(trainDay(), { empty: !!el.dataset.empty })) break; commit('Workout started'); break; }
+    case 't-start': { if (!ensureSession(trainDay(), { empty: !!el.dataset.empty })) break; commit(trainDay() > lifeToday() ? 'Change anything, it saves by itself' : 'Workout started'); break; }
+    case 't-unplan': { const day = trainDay(), was = t.sessions[day]; if (!was) break; delete t.sessions[day]; commit();
+      toast(`${fmtDay(day)} is back to your plan`, { label: 'Undo', run: () => { t.sessions[day] = was; commit(); } }); break; }
     case 't-add': pickExercise((id) => { const ses = ensureSession(trainDay(), { empty: true }); if (!ses) return; ses.items.push(T.newItem(t, id, trainDay())); commit(`${exOf(id)?.name} added`); }); break;
     case 't-addset': { const it = s?.items[i]; if (!it) break; const prev = it.sets.at(-1); it.sets.push({ kg: prev?.kg ?? null, reps: prev?.reps ?? null, sec: prev?.sec ?? null, done: false }); S.save(state); render(); break; }
     case 't-rmset': { const it = s?.items[i]; if (!it) break; it.sets.splice(j, 1); S.save(state); render(); break; }
