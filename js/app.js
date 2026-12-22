@@ -31,10 +31,10 @@ const FINE = matchMedia('(pointer: fine)').matches; // mouse/trackpad, not a pho
 // Three apps share this page: Ledger (money), Health (steps and the money rules) and Diet & food.
 // Opening the page shows a launcher; each app has its own tabs and a back button to the launcher.
 const APPS = {
-  ledger: { name: 'Ledger', sub: 'Cash · UPI · Cards', tabs: [['home', 'Home', 'home'], ['ledger', 'Ledger', 'ledger'], ['accounts', 'Accounts', 'accounts'], ['pay', 'Pay', 'pay'], ['settings', 'Settings', 'settings']] },
-  health: { name: 'Health', sub: 'Steps · rewards · fines', tabs: [['health', 'Today', 'steps'], ['days', 'Days', 'clock'], ['rules', 'Setup', 'settings']] },
-  food: { name: 'Diet & food', sub: 'Calories · macros · water', tabs: [['food', 'Today', 'food'], ['meals', 'Meals', 'bowl'], ['body', 'Body', 'scale']] },
-  train: { name: 'Training', sub: 'Plan · sets · progress', tabs: [['train', 'Today', 'dumbbell'], ['tplan', 'Plan', 'calendar'], ['thist', 'History', 'clock']] },
+  ledger: { name: 'Ledger', tabs: [['home', 'Home', 'home'], ['ledger', 'Ledger', 'ledger'], ['accounts', 'Accounts', 'accounts'], ['pay', 'Pay', 'pay'], ['settings', 'Settings', 'settings']] },
+  health: { name: 'Health', tabs: [['health', 'Today', 'steps'], ['days', 'Days', 'clock'], ['rules', 'Setup', 'settings']] },
+  food: { name: 'Diet & food', tabs: [['food', 'Today', 'food'], ['meals', 'Meals', 'bowl'], ['body', 'Body', 'scale']] },
+  train: { name: 'Training', tabs: [['train', 'Today', 'dumbbell'], ['tplan', 'Plan', 'calendar'], ['thist', 'History', 'clock']] },
 };
 const TAB_APP = Object.fromEntries(Object.entries(APPS).flatMap(([a, x]) => x.tabs.map(([t]) => [t, a])));
 const TABS = Object.keys(TAB_APP);
@@ -50,42 +50,26 @@ const themeOf = (s) => (s.theme === 'auto' ? (matchMedia('(prefers-color-scheme:
 const amtOf = (v) => { const n = C.parseAmount(v); return Number.isFinite(n) ? n : 0; };
 
 let lastBalance = null; // to hear when money moves
+// The daily safety copy holds up to 10 copies of everything. Rewriting it on every tap froze the app for a moment,
+// so it waits until you pause (or leave the app).
+let snapTimer = null;
+const snapSoon = () => { clearTimeout(snapTimer); snapTimer = setTimeout(snapNow, 2500); };
+function snapNow() { if (!snapTimer) return; clearTimeout(snapTimer); snapTimer = null; S.autoSnapshot(state); }
 function commit(msg, sound = 'success') {
   S.save(state);
-  S.autoSnapshot(state);
-  if (msg) ui.fresh = true;
+  snapSoon();
   render();
   if (msg) toast(msg);
   sendSoon();
   const moved = balanceSound();
   if (moved) { X.play(moved); moneyMoment(moved); } else if (msg) X.play(sound);
 }
-/** Swap in a whole new set of data (restore, demo, erase) without the "money moved" sound and coin firing. */
-function swapState(next) { state = next; lastBalance = C.balances(state).total; ui.lastTotal = null; ui.hday = null; }
-/**
- * The moment money moves: a coin travels in an arc between the + button and the balance, and the
- * balance figure bumps as it lands (or as it leaves). Only when the balance is on screen.
- */
+/** Swap in a whole new set of data (restore, demo, erase) without the "money moved" sound firing. */
+function swapState(next) { clearTimeout(snapTimer); snapTimer = null; state = next; lastBalance = C.balances(state).total; ui.lastTotal = null; ui.hday = null; }
+/** When money moves and the balance is on screen, the figure flashes green or red as it counts to its new value. */
 function moneyMoment(dir) {
-  const target = $('#total-num')?.closest('.total') || $('.c-ledger .app-big');
-  if (!target || reducedMotion() || document.hidden) return;
-  const tr = target.getBoundingClientRect();
-  if (tr.bottom < 0 || tr.top > innerHeight) return;
-  const fab = $('.fab')?.getBoundingClientRect();
-  const low = fab ? { x: fab.left + fab.width / 2, y: fab.top + fab.height / 2 } : { x: innerWidth - 60, y: innerHeight - 120 };
-  const high = { x: tr.left + Math.min(tr.width, 150) / 2, y: tr.top + tr.height / 2 };
-  const coming = dir === 'coinIn';
-  const [a, b] = coming ? [low, high] : [high, low];
-  const coin = document.createElement('i'); coin.className = `coin ${coming ? 'in' : 'out'}`;
-  const dot = document.createElement('b'); coin.append(dot); document.body.append(coin);
-  const ms = 480;
-  // x moves steadily while y eases, so the path bends into an arc instead of a straight line
-  coin.animate([{ transform: `translateX(${a.x}px)` }, { transform: `translateX(${b.x}px)` }], { duration: ms, easing: 'linear', fill: 'forwards' });
-  dot.animate([{ transform: `translateY(${a.y}px) scale(.5)`, opacity: 0 }, { opacity: 1, offset: 0.2 }, { transform: `translateY(${b.y}px) scale(1)`, opacity: coming ? 1 : 0 }],
-    { duration: ms, easing: coming ? 'cubic-bezier(.15, .75, .3, 1)' : 'cubic-bezier(.6, 0, .9, .4)', fill: 'forwards' });
-  const bump = () => { target.classList.remove('bump-in', 'bump-out'); void target.offsetWidth; target.classList.add(coming ? 'bump-in' : 'bump-out'); };
-  if (coming) setTimeout(bump, ms - 60); else bump();
-  setTimeout(() => coin.remove(), ms + 80);
+  const el = $('#total-num')?.closest('.total'); if (!el) return;
+  el.classList.remove('up', 'dn'); void el.offsetWidth; el.classList.add(dir === 'coinIn' ? 'up' : 'dn');
 }
 /** 'coinIn' / 'coinOut' if the total balance changed since the last look, else null. */
 function balanceSound() {
@@ -98,7 +82,7 @@ function balanceSound() {
 function warn(msg) { toast(msg); X.play('error'); }
 function countUp(el, from, to) {
   if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const t0 = performance.now(), dur = 750;
+  const t0 = performance.now(), dur = 500;
   const step = (now) => {
     if (!el.isConnected) return;
     const p = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - p, 4);
@@ -126,6 +110,9 @@ function rs(p, { sign = false } = {}) {
 /** Money that blurs in privacy mode. */
 const money = (p, opts) => `<span class="num money">${rs(p, opts)}</span>`;
 const byId = (list, id) => list.find((x) => x.id === id);
+const howMuch = (a) => (a || '').replace(/^1 × /, '').replace(/ × 1 /, ' ');
+/** The small line under "Today" or "Fri, 18 Dec". */
+const dayLine = (d) => esc(C.parseDate(d).toLocaleDateString('en-IN', /\d/.test(fmtDay(d)) ? { weekday: 'long' } : { weekday: 'long', day: 'numeric', month: 'long' }));
 const nameOf = (list, id) => byId(list, id)?.name || '';
 const today = () => C.isoDate();
 /** The day Health, Food and Training are in: with WHOOP connected it changes when WHOOP says you woke up, not at midnight. */
@@ -152,25 +139,25 @@ function entryTitle(e) {
     if (e.kind === 'account') return `${nameOf(state.accounts, e.accountId)} → ${nameOf(state.accounts, e.toAccountId)}`;
     return { toBank: 'Cash deposited', toCash: 'Cash withdrawn', cardBill: 'Card bill paid' }[e.kind] || 'Transfer';
   }
+  // day results are saved as "Health penalty · missed steps"; the row already shows it's a cost, so just say why
+  if (e.health && e.note) { const n = e.note.replace('Health penalty · ', '').replace(' · ', ', '); return n[0].toUpperCase() + n.slice(1); }
   return e.note || (e.type === 'received' ? nameOf(state.sources, e.sourceId) : '') || nameOf(state.people, e.personId)
     || nameOf(state.categories, e.categoryId) || ({ spent: 'Spent', received: 'Received', forSomeone: 'For someone' }[e.type]);
 }
 function entrySub(e) {
-  const bits = [];
-  if (e.type !== 'transfer') bits.push(C.METHODS[e.method]?.label || '');
-  if (e.type === 'forSomeone' && e.personId) bits.push(`for ${nameOf(state.people, e.personId)}`);
-  else if (e.personId && e.type !== 'received') bits.push(nameOf(state.people, e.personId));
-  if (e.sourceId) bits.push(nameOf(state.sources, e.sourceId));
-  if (e.type !== 'transfer' || e.kind === 'account') { if (e.type !== 'transfer') bits.push(nameOf(state.accounts, e.accountId)); }
-  if (e.time) bits.push(fmtTime(e.time));
-  return bits.filter(Boolean).map(esc).join(' · ');
+  if (e.type === 'transfer') return fmtTime(e.time);
+  const who = e.type === 'received' ? nameOf(state.sources, e.sourceId) : e.personId ? `${e.type === 'forSomeone' ? 'for ' : ''}${nameOf(state.people, e.personId)}` : '';
+  return [who, C.METHODS[e.method]?.label, fmtTime(e.time)].filter(Boolean).filter((x) => x !== entryTitle(e)).map(esc).join(', ');
 }
+const CAT_ICONS = { cat_food: ['🍜', 'food'], cat_travel: ['🚕', 'car'], cat_shop: ['🛍️', 'bag'], cat_bills: ['🧾', 'bill'], cat_fun: ['🎬', 'film'], cat_health: ['💊', 'health'], cat_study: ['📚', 'book'], cat_other: ['•', 'dots'], cat_fitness: ['🏃', 'steps'] };
+/** A category's icon: a line icon for the ones that came with the app, or the emoji you picked. */
+const catIcon = (c) => { const d = CAT_ICONS[c?.id]; return d && (!c.icon || c.icon === d[0]) ? I[d[1]] : c?.icon ? esc(c.icon) : I.tag; };
 function entryIcon(e) {
   if (e.type === 'received') return `<div class="ic in">${I.down}</div>`;
   if (e.type === 'transfer') return `<div class="ic mv">${I.swap}</div>`;
-  if (e.type === 'forSomeone') return `<div class="ic out">${I.gift}</div>`;
+  if (e.type === 'forSomeone') return `<div class="ic">${I.user}</div>`;
   const cat = byId(state.categories, e.categoryId);
-  return `<div class="ic out">${cat?.icon ? esc(cat.icon) : I.up}</div>`;
+  return `<div class="ic">${cat ? catIcon(cat) : I.up}</div>`;
 }
 function entryRow(e) {
   const cls = e.type === 'received' ? 'in' : e.offBalance ? 'off' : '';
@@ -188,7 +175,7 @@ function groupedList(entries, { showDayTotal = true } = {}) {
   const flush = () => {
     if (!cur) return;
     const net = buf.reduce((s, e) => s + (e.type === 'received' ? e.amount : C.isSpend(e) ? -e.amount : 0), 0);
-    out += `<div class="day-head"><span>${fmtDay(cur)}</span>${showDayTotal ? `<span>${money(net, { sign: true })}</span>` : ''}</div><div class="list">${buf.map(entryRow).join('')}</div>`;
+    out += `<div class="day-head"><span>${fmtDay(cur)}</span>${showDayTotal ? `<span>${money(net, { sign: true })}</span>` : ''}</div><div class="list flat">${buf.map(entryRow).join('')}</div>`;
   };
   for (const e of sortEntries(entries)) {
     if (e.date !== cur) { flush(); cur = e.date; buf = []; }
@@ -200,34 +187,31 @@ function groupedList(entries, { showDayTotal = true } = {}) {
 
 // ================================================================ shell
 function topbar() {
-  const s = state.settings;
-  const app = appOf(ui.tab);
-  const a = APPS[app];
+  const s = state.settings, app = appOf(ui.tab), a = APPS[app];
+  const lock = s.pinHash && (!app || app === 'ledger') ? `<button class="icon-btn" data-act="lock-now" aria-label="Lock now">${I.lock}</button>` : '';
   return `<header class="topbar">
-    ${a ? `<div class="brand with-back"><button class="icon-btn back" data-act="go-apps" aria-label="All apps">${I.back}</button><h1>${esc(a.name)}</h1></div>`
-    : `<div class="brand"><h1>Balance</h1></div>`}
+    ${a ? `<div class="brand"><button class="icon-btn" data-act="go-apps" aria-label="All apps">${I.back}</button><h1>${esc(a.name)}</h1></div>`
+    : `<div class="brand"><div><div class="date">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}</div><h1>Balance</h1></div></div>`}
     <div class="top-actions">
       ${app === 'ledger' ? `<button class="icon-btn" data-act="search" aria-label="Search">${I.search}</button>` : ''}
       <button class="icon-btn ${s.hideAmounts ? 'on' : ''}" data-act="toggle-hide" aria-label="${s.hideAmounts ? 'Show amounts' : 'Hide amounts'}">${s.hideAmounts ? I.eyeOff : I.eye}</button>
-      <button class="icon-btn ${s.pinHash ? '' : 'dim'}" data-act="lock-now" aria-label="${s.pinHash ? 'Lock now' : 'Set a passcode'}">${I.lock}</button>
-      ${a ? '' : `<button class="icon-btn" data-act="open-settings" aria-label="Settings">${I.settings}</button>`}
+      ${lock}${a ? '' : `<button class="icon-btn" data-act="open-settings" aria-label="Settings">${I.settings}</button>`}
     </div></header>`;
 }
 function tabbar(app) {
   const tabs = APPS[app].tabs;
-  const t = ([id, label, icon]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" aria-label="${label}">${I[icon]}<span>${label}</span></button>`;
-  return `<nav class="tabbar" data-app="${app}" style="--n:${tabs.length}"><i class="ind" style="--i:${tabs.findIndex((x) => x[0] === ui.tab)}"></i>${tabs.map(t).join('')}</nav>
+  const t = ([id, label, icon]) => `<button class="tab" data-act="tab" data-tab="${id}">${I[icon]}<span>${label}</span></button>`;
+  return `<nav class="tabbar" data-app="${app}" style="--n:${tabs.length}"><i class="ind"></i>${tabs.map(t).join('')}</nav>
     ${app !== 'health' ? `<button class="fab" data-act="new-entry" aria-label="${app === 'food' ? 'Add food' : app === 'train' ? 'Add exercise' : 'New entry'}">${I.plus}</button>` : ''}`;
 }
 
-/** The tab bar and floating buttons are built once per app; later renders only move the highlight.
- *  Rebuilding them made the frosted bar flash and the + button's glow restart on every tap. */
+/** The bottom bar is built once per app; later renders only move the highlight. */
 function syncChrome() {
   const app = appOf(ui.tab);
   if (!app) { $('#chrome').innerHTML = ''; return; }
   let nav = $('#chrome .tabbar');
   if (!nav || nav.dataset.app !== app) { $('#chrome').innerHTML = tabbar(app); nav = $('#chrome .tabbar'); }
-  $$('.tab', nav).forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  $$('.tab', nav).forEach((b) => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $('.ind', nav).style.setProperty('--i', APPS[app].tabs.findIndex((x) => x[0] === ui.tab));
 }
 /** Switch tab. Entering an app from the launcher pushes history, so the phone's back gesture returns there. */
@@ -235,29 +219,60 @@ function openTab(tab, { push = false } = {}) {
   closeAllSheets();
   if (appOf(tab) !== appOf(ui.tab) || tab === 'health' || tab === 'food') ui.hday = null;
   if (appOf(tab) !== appOf(ui.tab)) ui.tday = null;
-  if (!ui.tab) ui.nav = 'zoom-in';
   ui.tab = tab;
   if (push) { history.pushState({ tab }, '', '#' + tab); ui.pushed = true; } else history.replaceState({ tab }, '', '#' + tab);
   render(); window.scrollTo(0, 0);
 }
 function goApps() {
-  if (ui.leaving) return;
   closeAllSheets();
-  const done = () => {
-    ui.leaving = false; ui.tab = null; ui.hday = null; ui.nav = 'zoom-out';
-    // Opening an app added a step to the phone's back history. Go back over it instead of adding another,
-    // or every open-and-close would leave one more launcher behind the back button.
-    const pushed = ui.pushed; ui.pushed = false;
-    if (!pushed) history.replaceState(null, '', location.pathname);
-    render(); window.scrollTo(0, 0);
-    if (pushed) history.back();
-  };
-  const main = $('#app main');
-  if (!main || matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
-  ui.leaving = true;
-  main.classList.add('leaving'); $('#chrome').classList.add('leaving');
-  setTimeout(() => { $('#chrome').classList.remove('leaving'); done(); }, 170);
+  // Opening an app added a step to the phone's back history. Go back over it instead of adding another,
+  // or every open-and-close would leave one more launcher behind the back button.
+  const pushed = ui.pushed; ui.pushed = false;
+  ui.tab = null; ui.hday = null;
+  if (!pushed) history.replaceState(null, '', location.pathname);
+  render(); window.scrollTo(0, 0);
+  if (pushed) history.back();
 }
+
+// ---------------------------------------------------------------- redrawing
+// Screens are written as whole pages of HTML, but only the parts that differ are changed on screen. Throwing the page
+// away on every tap is what made it flicker: the field you were typing in lost its text and its keyboard, side-scrolled
+// rows jumped back, and bars could never glide to a new value.
+const tpl = document.createElement('template');
+const keyOf = (n) => (n.nodeType === 1 ? [n.getAttribute('data-act'), n.getAttribute('data-id'), n.getAttribute('data-d')].join() : '');
+const twin = (x, y) => x.nodeName === y.nodeName && keyOf(x) === keyOf(y);
+const ahead = (n, like) => { for (n = n.nextSibling; n; n = n.nextSibling) if (twin(n, like)) return n; return null; };
+function patch(a, b) {
+  let x = a.firstChild, y = b.firstChild;
+  while (y) {
+    const nextY = y.nextSibling;
+    if (x && !twin(x, y)) { // something was added, removed or swapped here
+      const kept = !ahead(y, x) && ahead(x, y);
+      if (kept) while (x !== kept) { const gone = x; x = x.nextSibling; gone.remove(); }
+      else if (ahead(y, x)) { a.insertBefore(y, x); y = nextY; continue; }
+      else { const old = x; x = x.nextSibling; a.replaceChild(y, old); y = nextY; continue; }
+    }
+    if (!x) a.append(y);
+    else {
+      if (x.nodeType === 3) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; }
+      else if (!x.isEqualNode(y)) {
+        const value = y.getAttribute('value') ?? '', set = x.nodeName === 'INPUT' && x.getAttribute('value') !== y.getAttribute('value')
+          && !(x === document.activeElement && value && Number(x.value.replace(',', '.')) === Number(value)); // "72." is 72 on its way to 72.5
+        for (const at of [...x.attributes]) if (!y.hasAttribute(at.name) && at.name !== 'open') x.removeAttribute(at.name);
+        for (const at of y.attributes) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
+        if (set && x.value !== value) x.value = value;
+        patch(x, y);
+      }
+      x = x.nextSibling;
+    }
+    y = nextY;
+  }
+  while (x) { const gone = x; x = x.nextSibling; gone.remove(); }
+}
+// What you type isn't part of the page's HTML, so note it there: then a redraw can tell "2, typed" from "1, chosen".
+document.addEventListener('input', (ev) => { const el = ev.target; if (el.nodeName === 'INPUT' && el.hasAttribute('value')) el.setAttribute('value', el.value); }, true);
+/** Show this HTML inside `el`, changing only what's different. */
+function setHTML(el, html) { tpl.innerHTML = html; maskDigits(tpl.content); patch(el, tpl.content); tpl.innerHTML = ''; }
 
 function render() {
   const s = state.settings;
@@ -268,150 +283,108 @@ function render() {
   X.setEnabled(s.sound !== false);
   X.setPlayOnSilent(s.soundSilent === true); // off unless chosen: it pauses Spotify
   document.body.classList.toggle('privacy', !!s.hideAmounts);
-  $('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#edf1f2' : '#000000');
+  $('meta[name="theme-color"]')?.setAttribute('content', theme === 'light' ? '#dfe6ee' : '#0d1420');
   const app = $('#app');
-  if (!s.onboarded) { app.innerHTML = welcomeView(); $('#chrome').innerHTML = ''; return; }
+  if (!s.onboarded) { app.innerHTML = welcomeView(); app.dataset.tab = ''; $('#chrome').innerHTML = ''; return; }
   const views = { home: homeView, ledger: ledgerView, accounts: accountsView, pay: payView, settings: settingsView,
     health: healthView, days: daysView, rules: rulesView, food: foodView, meals: mealsView, body: bodyView,
     train: trainView, tplan: tplanView, thist: thistView };
   const key = ui.tab || 'apps';
-  const scroll = window.scrollY;
   const same = app.dataset.tab === key;
-  app.innerHTML = topbar() + `<main class="view ${ui.tab ? '' : 'no-tabs'} ${same ? (ui.fresh ? 'refresh' : '') : `enter ${ui.nav || ''}`}">${ui.tab ? views[ui.tab]() : appsView()}</main>`;
+  if (!same) $('main', app)?.remove(); // another screen starts clean; the same screen is only touched up
+  setHTML(app, `${topbar()}<main class="view ${same ? '' : 'enter'}">${ui.tab ? views[ui.tab]() : appsView()}</main>`);
   app.dataset.tab = key;
-  ui.nav = null;
   syncChrome();
   const tn = $('#total-num');
   if (tn) {
     const v = Number(tn.dataset.v);
-    if (!same) countUp(tn, 0, v); else if (ui.lastTotal != null && ui.lastTotal !== v) countUp(tn, ui.lastTotal, v);
+    if (ui.lastTotal != null && ui.lastTotal !== v) countUp(tn, ui.lastTotal, v);
     ui.lastTotal = v;
   }
-  ui.fresh = false;
-  maskDigits(app);
-  if (same) window.scrollTo(0, scroll);
   renderLock();
 }
 
-/** The launcher: one big card per app, each with today's headline. */
+/** The launcher: one card per app, each with today's headline. */
 function appsView() {
-  const b = C.balances(state);
-  const safe = C.safeToSpend(state);
-  const h = state.health, t = lifeToday();
-  const td = h.days[t] || {};
-  const v = H.verdict(td, H.rulesFor(h, t));
-  const waiting = h.enabled ? H.waitingDays(h, lifeToday()) : [];
-  const tg = TG();
-  const goalNow = H.goalOf(td, H.rulesFor(h, t)); // Sundays can have their own goal, injury days a lower one
-  const eaten = N.totals(td.meals || []);
-  const water = (h.water[t] || []).reduce((s, x) => s + x, 0);
-  const hr = new Date().getHours();
+  const b = C.balances(state), safe = C.safeToSpend(state);
+  const h = state.health, t = lifeToday(), td = h.days[t] || {}, rules = H.rulesFor(h, t), v = H.verdict(td, rules);
+  const waiting = h.enabled ? H.waitingDays(h, t) : [];
+  const goalNow = H.goalOf(td, rules); // Sundays can have their own goal, injury days a lower one
+  const eaten = N.totals(td.meals || []).kcal, over = eaten > goalNow;
+  const tr = state.training, tp = T.planFor(tr, t), tst = T.dayStatus(tr, h.days[t], t, t), ses = tr.sessions[t], sst = ses ? T.sessionStats(tr, ses, bodyKg()) : null;
   const pct = (a, of) => (of ? Math.max(0, Math.min(100, (a / of) * 100)).toFixed(1) : 0);
-  const chip = (label, val) => `<span><i>${label}</i>${val}</span>`;
-  const card = (app, icon, big, sub, { bar = null, tag = '', chips = '' } = {}) => `<button class="app-card c-${app}" data-act="open-app" data-app="${app}">
-    <div class="app-top"><div class="app-ic">${icon}</div><div class="app-name">${esc(APPS[app].name)}</div>${tag}<span class="chev">${I.chev}</span></div>
-    <div class="app-big num">${big}</div>
-    <div class="app-sub">${sub}</div>
-    ${bar != null ? `<div class="app-bar"><i style="width:${bar}%"></i></div>` : ''}
-    ${chips ? `<div class="app-chips">${chips}</div>` : ''}</button>`;
-  return `<div class="apps-hello"><div class="eyebrow">${esc(new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
-      <h2>${hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'}${state.settings.name ? `, ${esc(state.settings.name)}` : ''}</h2></div>
-    <div class="app-cards">
-      ${card('ledger', I.wallet, `<span class="money">${rs(b.total)}</span>`, `Safe to spend today ${money(safe.left)}`,
-    { chips: chip('Cash', money(b.cash)) + chip('Bank', money(b.bank)) + (b.card > 0 ? chip('Card due', money(b.card)) : '') })}
-      ${card('health', I.steps, h.enabled ? `${v.stepsKnown ? nf0.format(v.steps) : '—'}<small> / ${nf0.format(h.stepGoal)} steps</small>` : 'Earn for walking',
-    h.enabled ? (waiting.length ? `${esc(fmtDay(waiting[0]))} is waiting for its steps` : `If today ended now: ${v.net ? rs(v.net, { sign: true }) : '₹0'}`) : `+${rs(h.reward)} for ${nf0.format(h.stepGoal)} steps, −${rs(h.penalty)} if not`,
-    { bar: h.enabled ? pct(v.steps || 0, h.stepGoal) : null, tag: waiting.length ? '<span class="tag warn">sync</span>' : '' })}
-      ${card('food', I.food, `${nf0.format(Math.max(0, goalNow - eaten.kcal))}<small> kcal left</small>`, `${nf0.format(eaten.kcal)} of ${nf0.format(goalNow)} eaten`,
-    { bar: pct(eaten.kcal, goalNow), chips: (tg ? chip('Protein', `${Math.round(eaten.p)}/${tg.protein} g`) : '') + chip('Water', `${(water / 1000).toFixed(1)} L`) })}
-      ${(() => { const tr = state.training, tp = T.planFor(tr, t), tst = T.dayStatus(tr, h.days[t], t, t), ses = tr.sessions[t], sst = ses ? T.sessionStats(tr, ses, bodyKg()) : null, wk = T.attendanceSummary(tr, h.days, T.weekStart(t), t, t);
-    return card('train', I.dumbbell, esc(T.focusLabel(tp)), tst === 'absent' ? 'Marked absent' : sst && sst.sets ? `${sst.sets} sets · ${nf0.format(sst.volume)} kg lifted` : T.isRest(tp) ? 'Rest and recover' : tst === 'injury' ? 'Injury day: train only if it feels okay' : 'Not started yet',
-      { chips: chip('This week', `${wk.present} present`) + (wk.absent + wk.unmarked ? chip('Absent', wk.absent + wk.unmarked) : '') }); })()}
-    </div>
-    <p class="foot-note">Linked: your steps and food settle into your ledger balance every night, and on injury days your steps don't count.</p>`;
+  const card = (app, icon, big, sub, bar = null) => `<button class="app-card c-${app}" data-act="open-app" data-app="${app}">
+    <div class="app-top">${icon}<span>${esc(APPS[app].name)}</span><span class="chev">${I.chev}</span></div>
+    <div class="app-big num">${big}</div><div class="app-sub">${sub}</div>
+    ${bar != null ? `<div class="app-bar"><i style="width:${bar}%"></i></div>` : ''}</button>`;
+  return card('ledger', I.wallet, `<span class="money">${rs(b.total)}</span>`, safe.left < 0 ? `${money(-safe.left)} over today’s limit` : `${money(safe.left)} safe to spend today`)
+    + card('health', I.steps, h.enabled ? `${v.stepsKnown ? nf0.format(v.steps) : '—'}<small> of ${nf0.format(h.stepGoal)} steps</small>` : 'Not set up',
+      !h.enabled ? `Earn ${rs(h.reward)} for ${nf0.format(h.stepGoal)} steps a day` : waiting.length ? `${esc(fmtDay(waiting[0]))} is waiting for its steps` : td.injury ? 'Injury day, no money moves' : v.net ? `${rs(v.net, { sign: true })} if today ended now` : 'No money moves yet', h.enabled ? pct(v.steps || 0, h.stepGoal) : null)
+    + card('food', I.food, `${nf0.format(Math.abs(goalNow - eaten))}<small> kcal ${over ? 'over' : 'left'}</small>`, `${nf0.format(eaten)} of ${nf0.format(goalNow)} eaten`, pct(eaten, goalNow))
+    + card('train', I.dumbbell, esc(T.focusLabel(tp)), tst === 'absent' ? 'Marked absent' : sst?.sets ? `${sst.sets} set${sst.sets === 1 ? '' : 's'}, ${nf0.format(sst.volume)} kg lifted` : T.isRest(tp) ? 'Rest and recover' : tst === 'injury' ? 'Injury day, train only if it feels okay' : 'Not started yet');
 }
 
 // ================================================================ views
 function welcomeView() {
   return `<div class="welcome view">
-    <div class="lock" style="position:static;padding:0;background:none;backdrop-filter:none;animation:none;align-items:flex-start"><div class="logo" style="width:68px;height:68px"><img src="icons/icon-192.png" alt="Balance"></div></div>
-    <h1>Money, steps<br>and food, in balance.</h1>
-    <p>Your ledger, your Apple Watch steps and your diet in one private app. It lives on this device only — no account, no cloud.</p>
-    <div class="feature-list">
-      <div><span>${I.rupee}</span>Know what's safe to spend today</div>
-      <div><span>${I.accounts}</span>Split money into accounts like Savings or Trip</div>
-      <div><span>${I.steps}</span>Earn for walking, pay for overeating</div>
-      <div><span>${I.food}</span>Track food by barcode, label or search</div>
-      <div><span>${I.lock}</span>Passcode lock and hide amounts</div>
-    </div>
+    <div class="logo"><img src="icons/icon-192.png" alt=""></div>
+    <h1>Money, steps, food and training in one place</h1>
+    <p>Everything you enter stays on this device. There’s no account to make.</p>
     <div class="card">
-      <div class="eyebrow">Start with what you have now</div>
-      <div class="opts" style="margin-top:12px">
-        <div><label class="eyebrow" for="w-cash">Cash in hand</label><input class="input num" id="w-cash" inputmode="decimal" placeholder="₹0" style="margin-top:8px"></div>
-        <div><label class="eyebrow" for="w-bank">Bank · UPI</label><input class="input num" id="w-bank" inputmode="decimal" placeholder="₹0" style="margin-top:8px"></div>
+      <div class="sub-t">What do you have right now?</div>
+      <div class="opts">
+        <div><label class="eyebrow" for="w-cash">Cash in hand</label><input class="input num" id="w-cash" inputmode="decimal" placeholder="₹0"></div>
+        <div><label class="eyebrow" for="w-bank">In the bank</label><input class="input num" id="w-bank" inputmode="decimal" placeholder="₹0"></div>
       </div>
-      <button class="btn accent" data-act="onboard" style="margin-top:16px">Start my ledger</button>
+      <button class="btn accent" data-act="onboard">Start</button>
     </div>
-    <button class="btn ghost" data-act="demo" style="margin-top:10px">Explore with demo data</button>
   </div>`;
 }
 
 /** One nudge at a time above the balance: install first, then a passcode. */
 function homeHint() {
-  if (showInstallHint()) return `<section class="card install"><img class="logo-sm" src="icons/icon-192.png" alt=""><div><div class="t">Install Balance</div><div class="s">${IOS ? `Tap Share ${I.up} then <b>Add to Home Screen</b>.` : 'Browser menu, then <b>Install app</b>.'}</div></div><button class="x" data-act="dismiss-install" aria-label="Dismiss">${I.x}</button></section>`;
+  const nudge = (t, s, act, dismiss) => `<section class="card nudge"><div><div class="t">${t}</div><div class="s">${s}</div></div>${act}<button class="x" data-act="${dismiss}" aria-label="Dismiss">${I.x}</button></section>`;
+  if (showInstallHint()) return nudge('Add Balance to your Home Screen', IOS ? `Tap Share ${I.up} then Add to Home Screen` : 'Browser menu, then Install app', '', 'dismiss-install');
   let seen = true; try { seen = !!localStorage.getItem('ledger.passcodeHint'); } catch { /* ignore */ }
-  if (!state.settings.pinHash && !seen) return `<section class="card install"><div class="ic-lock">${I.lock}</div><div><div class="t">Add a passcode</div><div class="s">So only you can open Balance.</div></div><button class="btn sm accent" data-act="lock-now">Set</button><button class="x" data-act="dismiss-passcode" aria-label="Dismiss">${I.x}</button></section>`;
-  return '';
+  return !state.settings.pinHash && !seen ? nudge('Add a passcode', 'So only you can open Balance', '<button class="btn sm accent" data-act="lock-now">Set</button>', 'dismiss-passcode') : '';
 }
 
 function homeView() {
   const b = C.balances(state);
-  const safe = C.safeToSpend(state);
+  const safe = C.safeToSpend(state), over = safe.left < 0;
   const month = C.summarize(state.entries.filter((e) => C.inRange(e, C.periodRange('month'))));
   const spark = C.dailySpend(state.entries, 7);
   const maxSpark = Math.max(1, ...spark.map((d) => d.amount));
   const recent = sortEntries(visibleEntries()).slice(0, 6);
-  const meterCls = safe.left < 0 ? 'over' : safe.progress < .25 ? 'low' : '';
   const rw = state.settings.rewind !== 'off' ? C.rewindWindow(state.settings.rewind) : null;
-  const showRewindCta = rw && state.settings.lastRewind !== rw.to && state.entries.some((e) => e.date >= rw.from && e.date <= rw.to);
+  const showRewind = rw && state.settings.lastRewind !== rw.to && state.entries.some((e) => e.date >= rw.from && e.date <= rw.to);
   const owed = C.peopleSummary(state).reduce((s, p) => s + p.owes, 0);
-  const wd = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const row = (act, extra, icon, t, sub) => `<button class="row" data-act="${act}" ${extra}><div class="ic">${icon}</div><div class="mid"><div class="t">${t}</div><div class="s">${sub}</div></div><span class="chev">${I.chev}</span></button>`;
+  const stat = (filter, label, v, cls = '') => `<button class="stat" data-act="goto-ledger" data-filter="${filter}"><div class="eyebrow">${label}</div><div class="v ${cls}">${money(v)}</div></button>`;
 
-  return `
-  ${homeHint()}
-  <section class="card hero page">
-    <div class="eyebrow">Total balance</div>
-    <div class="total num money">${b.total < 0 ? '−' : ''}<span class="cur">₹</span><span id="total-num" data-v="${Math.abs(Math.round(b.total / 100))}">${nf0.format(Math.abs(Math.round(b.total / 100)))}</span></div>
-    <div class="delta">${month.count ? `${month.net >= 0 ? 'Up' : 'Down'} ${money(Math.abs(month.net))} this month` : 'Nothing in or out this month yet'}</div>
-    <div class="split">
-      <div class="pill"><div class="eyebrow"><i class="dot d-cash"></i>Cash</div><div class="v">${money(b.cash)}</div></div>
-      <div class="pill"><div class="eyebrow"><i class="dot d-bank"></i>Bank · UPI</div><div class="v">${money(b.bank)}</div></div>
-      ${b.card > 0 ? `<div class="pill wide"><div class="eyebrow"><i class="dot d-card"></i>Card due</div><div class="v">${money(b.card)}</div></div>` : ''}
-    </div>
+  return `${homeHint()}
+  <section class="card">
+    <div class="head"><div class="eyebrow">Total balance</div></div>
+    <div class="total money">${b.total < 0 ? '−' : ''}<span class="cur">₹</span><span id="total-num" data-v="${Math.abs(Math.round(b.total / 100))}">${nf0.format(Math.abs(Math.round(b.total / 100)))}</span></div>
+    <div class="foot">${month.count ? `${month.net >= 0 ? 'Up' : 'Down'} ${money(Math.abs(month.net))} this month` : 'Nothing in or out this month yet'}</div>
+    <div class="split"><div><span>Cash</span><b>${money(b.cash)}</b></div><div><span>Bank</span><b>${money(b.bank)}</b></div>${b.card > 0 ? `<div><span>Card due</span><b>${money(b.card)}</b></div>` : ''}</div>
   </section>
 
-  <section class="card safe tap" data-act="safe-help" style="margin-top:12px">
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <div class="eyebrow">${safe.left < 0 ? 'Over today’s limit' : 'Safe to spend today'}</div><span class="help">?</span>
-    </div>
-    <div class="big num ${safe.left < 0 ? 'neg' : ''}">${rs(safe.left)}<small>of ${rs(safe.perDay)}</small></div>
-    <div class="meter ${meterCls}"><i style="width:${(safe.progress * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${rs(safe.spentToday)} spent today · ${safe.daysLeft} day${safe.daysLeft === 1 ? '' : 's'} left${safe.usedBudget ? ' · from your budget' : ''}</div>
-    <div class="spark" aria-label="Spending, last 7 days">${spark.map((d, i) => `<div class="b ${i === 6 ? 'today' : ''} ${d.amount ? 'has' : ''}" tabindex="0" data-tip="${esc(fmtDay(d.date))}: ${rs(d.amount)}"><i style="height:${Math.max(4, (d.amount / maxSpark) * 46)}px"></i><span>${wd[C.parseDate(d.date).getDay()]}</span></div>`).join('')}</div>
-  </section>
+  <button class="card tap" data-act="safe-help">
+    <div class="head"><div class="eyebrow">${over ? 'Over today’s limit' : 'Safe to spend today'}</div><span class="chev">${I.chev}</span></div>
+    <div class="big ${over ? 'neg' : ''}">${money(Math.abs(safe.left))}${safe.perDay > 0 ? `<small>of ${money(safe.perDay)}</small>` : ''}</div>
+    ${safe.perDay > 0 ? `<div class="meter ${over ? 'over' : safe.progress < .25 ? 'low' : ''}"><i style="width:${(safe.progress * 100).toFixed(1)}%"></i></div>` : ''}
+    <div class="foot">${money(safe.spentToday)} spent today, ${safe.daysLeft} day${safe.daysLeft === 1 ? '' : 's'} left in the month</div>
+    <div class="spark" aria-label="Spending, last 7 days">${spark.map((d, i) => `<div class="b ${i === 6 ? 'today' : ''} ${d.amount ? 'has' : ''}" data-tip="${esc(fmtDay(d.date))}: ${rs(d.amount)}"><i style="height:${Math.max(4, (d.amount / maxSpark) * 44).toFixed(0)}px"></i><span>${'SMTWTFS'[C.parseDate(d.date).getDay()]}</span></div>`).join('')}</div>
+  </button>
 
-  <div class="eyebrow" style="margin:18px 4px 0">This month</div>
-  <div class="stats" style="margin-top:8px">
-    <button class="stat" data-act="goto-ledger" data-filter="spent" style="text-align:left"><div class="eyebrow">Spent</div><div class="v neg">${money(month.spent)}</div></button>
-    <button class="stat" data-act="goto-ledger" data-filter="forSomeone" style="text-align:left"><div class="eyebrow">For others</div><div class="v">${money(month.forOthers)}</div></button>
-    <button class="stat" data-act="goto-ledger" data-filter="received" style="text-align:left"><div class="eyebrow">Received</div><div class="v pos">${money(month.received)}</div></button>
-  </div>
+  <div class="section-head"><h2>This month</h2></div>
+  <div class="stats">${stat('spent', 'Spent', month.spent)}${stat('forSomeone', 'For others', month.forOthers)}${stat('received', 'Received', month.received, 'pos')}</div>
+  ${owed > 0 ? row('tab', 'data-tab="accounts"', I.user, `People owe you ${money(owed)}`, 'Settle up in Accounts') : ''}
+  ${showRewind ? row('rewind', '', I.clock, `Your ${state.settings.rewind === 'monthly' ? 'month' : 'week'} rewind is ready`, 'See where the money went') : ''}
 
-  ${owed > 0 ? `<button class="row" data-act="tab" data-tab="accounts" style="margin-top:12px"><div class="ic" style="background:rgba(244,183,64,.14);color:var(--warn)">${I.user}</div><div class="mid"><div class="t">People owe you ${money(owed)}</div><div class="s">Tap to settle up</div></div><span class="chev">${I.chev}</span></button>` : ''}
-  ${showRewindCta ? `<button class="row rw-cta" data-act="rewind" style="margin-top:12px"><div class="ic" style="background:var(--accent-soft);color:var(--accent)">${I.sparkle}</div><div class="mid"><div class="t">Your ${rw.label.toLowerCase() === 'last week' ? 'week' : rw.label} rewind is ready</div><div class="s">See where the money went</div></div><span class="chev">${I.chev}</span></button>` : ''}
-
-  <div class="section-head"><h2>Recent</h2><button class="link" data-act="tab" data-tab="ledger">See all</button></div>
-  ${recent.length ? `<div class="list">${recent.map(entryRow).join('')}</div>` : `<div class="empty"><b>No entries yet</b>Tap the red + to log money in or out.</div>`}`;
+  <div class="section-head"><h2>Recent</h2>${recent.length ? '<button class="link" data-act="tab" data-tab="ledger">See all</button>' : ''}</div>
+  ${recent.length ? `<div class="list">${recent.map(entryRow).join('')}</div>` : '<div class="empty"><b>No entries yet</b>Tap + to log money in or out.</div>'}`;
 }
 
 function ledgerView() {
@@ -425,117 +398,82 @@ function ledgerView() {
   const shown = inPeriod.filter(filters[ui.filter] || filters.all);
   const byCat = C.groupSum(inPeriod.filter(C.isSpend), (e) => e.categoryId || 'none');
   const bySrc = C.groupSum(inPeriod.filter((e) => e.type === 'received'), (e) => e.sourceId || 'none');
-  const accts = C.accountBalances({ ...state, entries: inPeriod, settings: ui.period === 'all' ? state.settings : {} }).filter((a) => a.in || a.spent);
-  const bar = (label, r, inc) => `<div class="bar-row ${inc ? 'inc' : ''}"><div class="top"><span>${label}</span>${money(r.amount)}</div><div class="track"><i style="width:${(r.share * 100).toFixed(1)}%"></i></div><div class="sub">${Math.round(r.share * 100)}% · ${r.count} entr${r.count === 1 ? 'y' : 'ies'}</div></div>`;
+  const bar = (label, r, inc) => `<div class="bar-row ${inc ? 'inc' : ''}"><div class="top"><span>${label}</span>${money(r.amount)}</div><div class="track"><i style="width:${(r.share * 100).toFixed(1)}%"></i></div></div>`;
   const chip = (k, label, act, cur) => `<button class="chip ${cur === k ? 'on' : ''}" data-act="${act}" data-v="${k}">${label}</button>`;
+  const block = (title, rows) => (rows ? `<div class="divider"></div><div class="sub-t">${title}</div><div class="bars">${rows}</div>` : '');
 
-  return `
-  <div class="chips">${Object.entries(C.PERIODS).map(([k, p]) => chip(k, p.label, 'period', ui.period)).join('')}</div>
-  <section class="card" style="margin-top:12px">
-    <div style="display:flex;justify-content:space-between"><div class="eyebrow">${C.PERIODS[ui.period].label === 'All' ? 'All time' : C.PERIODS[ui.period].label}</div><div class="eyebrow">${sum.count} entr${sum.count === 1 ? 'y' : 'ies'}</div></div>
-    <div class="kv" style="margin-top:14px">
-      <div><div class="eyebrow">Spent</div><div class="v neg">${money(sum.spent)}</div></div>
-      <div><div class="eyebrow">Received</div><div class="v">${money(sum.received)}</div></div>
-    </div>
-    ${byCat.length ? `<div class="divider"></div><div class="eyebrow" style="margin-bottom:14px">Spent by category</div><div class="bars">${byCat.slice(0, 6).map((r) => { const c = byId(state.categories, r.key); return bar(c ? `${esc(c.icon || '')} ${esc(c.name)}` : 'Uncategorised', r); }).join('')}</div>` : ''}
-    ${bySrc.length ? `<div class="divider"></div><div class="eyebrow" style="margin-bottom:14px">Received from</div><div class="bars">${bySrc.slice(0, 6).map((r) => bar(esc(nameOf(state.sources, r.key) || 'Not set'), r, true)).join('')}</div>` : ''}
-    ${accts.length ? `<div class="divider"></div><div class="eyebrow" style="margin-bottom:6px">By account</div>${accts.map((a) => `<div class="line-item"><div class="grow"><div class="t">${esc(a.name)}</div><div class="s">in ${rs(a.in)} · out ${rs(a.spent)}</div></div><div class="num money" style="font-weight:650">${rs(a.left, { sign: true })}</div></div>`).join('')}` : ''}
+  return `<div class="chips">${Object.entries(C.PERIODS).map(([k, p]) => chip(k, p.label, 'period', ui.period)).join('')}</div>
+  <section class="card">
+    <div class="kv"><div><div class="eyebrow">Spent</div><div class="v">${money(sum.spent)}</div></div><div><div class="eyebrow">Received</div><div class="v pos">${money(sum.received)}</div></div></div>
+    ${block('Spent by category', byCat.slice(0, 6).map((r) => { const c = byId(state.categories, r.key); return bar(c ? `${catIcon(c)}${esc(c.name)}` : 'No category', r); }).join(''))}
+    ${block('Received from', bySrc.slice(0, 6).map((r) => bar(esc(nameOf(state.sources, r.key) || 'Not set'), r, true)).join(''))}
   </section>
-  <div class="chips" style="margin-top:16px">${chip('all', 'All', 'filter', ui.filter)}${chip('cash', 'Cash', 'filter', ui.filter)}${chip('bank', 'Bank · Card', 'filter', ui.filter)}${chip('spent', 'Spent', 'filter', ui.filter)}${chip('forSomeone', 'For others', 'filter', ui.filter)}${chip('received', 'Received', 'filter', ui.filter)}${chip('transfer', 'Transfers', 'filter', ui.filter)}</div>
+  <div class="chips">${[['all', 'All'], ['cash', 'Cash'], ['bank', 'Bank and card'], ['spent', 'Spent'], ['forSomeone', 'For others'], ['received', 'Received'], ['transfer', 'Transfers']].map(([k, l]) => chip(k, l, 'filter', ui.filter)).join('')}</div>
   ${groupedList(shown)}`;
 }
 
 function accountsView() {
-  const all = C.accountBalances(state);
-  const b = C.balances(state);
-  const totIn = all.reduce((s, a) => s + a.in, 0), totOut = all.reduce((s, a) => s + a.spent, 0);
+  const all = C.accountBalances(state), b = C.balances(state);
   const people = C.peopleSummary(state).filter((p) => p.spentFor || p.owes);
   const sources = C.sourcesSummary(state);
-  const maxLeft = Math.max(1, ...all.map((a) => Math.max(0, a.left)));
-  return `
-  <div class="section-head" style="margin-top:4px"><h2>Accounts</h2><div style="display:flex;gap:16px"><button class="link" data-act="transfer">Transfer</button><button class="link" data-act="new-account">+ New</button></div></div>
-  <section class="card acct hero">
-    <div class="head"><div class="name">All accounts</div><div class="bal num money">${rs(totIn - totOut)}</div></div>
-    <div class="meta"><div>In<b>${money(totIn)}</b></div><div>Out<b>${money(totOut)}</b></div><div>Accounts<b>${all.length}</b></div></div>
-    <div class="s faint" style="margin-top:12px;font-size:12.5px">${b.card > 0 ? `Home shows ${rs(b.total)} because ${rs(b.card)} is still due on your credit card.` : 'Matches your Home balance.'}</div>
-  </section>
-  ${all.map((a) => `<section class="card acct tap" data-act="open-account" data-id="${a.id}">
-    <div class="head"><div class="name">${esc(a.name)}</div><div class="bal num money">${rs(a.left)}</div></div>
-    <div class="meta"><div>In<b>${money(a.in)}</b></div><div>Out<b>${money(a.spent)}</b></div><div>Entries<b>${a.entries}</b></div></div>
-    <div class="share"><i style="width:${Math.max(0, a.left) / maxLeft * 100}%"></i></div>
-  </section>`).join('')}
+  return `<div class="section-head first"><h2>Accounts</h2><div style="display:flex;gap:18px"><button class="link" data-act="transfer">Transfer</button><button class="link" data-act="new-account">New</button></div></div>
+  <div class="list">${all.map((a) => `<button class="row" data-act="open-account" data-id="${a.id}"><div class="mid acct"><div class="top"><span class="name">${esc(a.name)}</span><span class="bal">${money(a.left)}</span></div><div class="s">${money(a.in)} in, ${money(a.spent)} out</div></div></button>`).join('')}${b.card > 0 ? `<div class="row"><div class="mid acct"><div class="top"><span class="name">Credit card due</span><span class="bal">${money(-b.card)}</span></div><div class="s">Taken off your total on Home</div></div></div>` : ''}</div>
 
-  <div class="section-head"><h2>People</h2><button class="link" data-act="new-person">+ Add</button></div>
-  ${people.length ? `<div class="card" style="padding:4px 18px">${people.map((p) => `<div class="line-item">
-      <div class="ic" style="width:36px;height:36px;border-radius:12px;background:var(--surface-3);display:grid;place-items:center;font-weight:700">${esc(p.name[0] || '?')}</div>
-      <div class="grow"><div class="t">${esc(p.name)}</div><div class="s">Spent for them ${rs(p.spentFor)}${p.paidBack ? ` · paid back ${rs(p.paidBack)}` : ''}</div></div>
-      ${p.owes ? `<button class="btn sm ghost" data-act="settle" data-id="${p.id}">Owes ${money(p.owes)}</button>` : '<span class="faint" style="font-size:13px">Settled</span>'}
-    </div>`).join('')}</div>` : `<div class="empty"><b>No one owes you</b>Use “For someone” when you pay for a friend.</div>`}
+  <div class="section-head"><h2>People</h2><button class="link" data-act="new-person">Add</button></div>
+  ${people.length ? `<div class="list">${people.map((p) => `<div class="row"><div class="ic">${esc(p.name[0] || '?')}</div>
+      <div class="mid"><div class="t">${esc(p.name)}</div><div class="s">You spent ${money(p.spentFor)}${p.paidBack ? `, got back ${money(p.paidBack)}` : ''}</div></div>
+      ${p.owes ? `<button class="btn sm" data-act="settle" data-id="${p.id}">Owes ${money(p.owes)}</button>` : '<span class="faint">Settled</span>'}</div>`).join('')}</div>` : '<div class="empty"><b>No one owes you</b>Choose “For someone” on an entry when you pay for a friend.</div>'}
 
-  ${sources.length ? `<div class="section-head"><h2>Whose money</h2></div><div class="card" style="padding:4px 18px">${sources.map((r) => `<div class="line-item"><div class="grow"><div class="t">${esc(nameOf(state.sources, r.key))}</div><div class="s">${r.count} entr${r.count === 1 ? 'y' : 'ies'} · ${Math.round(r.share * 100)}%</div></div>${money(r.amount)}</div>`).join('')}</div>` : ''}`;
+  ${sources.length ? `<div class="section-head"><h2>Whose money</h2></div><div class="list">${sources.map((r) => `<div class="row"><div class="mid"><div class="t">${esc(nameOf(state.sources, r.key))}</div></div><div class="amt">${money(r.amount)}</div></div>`).join('')}</div>` : ''}`;
 }
 
 function payView() {
   const payees = C.byUsage(state.people.filter((p) => p.vpa), C.usage(state.entries, 'personId')); // the ones you pay most come first
   const upcoming = (state.recurring || []).filter((r) => !r.paused).map((r) => ({ ...r, next: C.nextBillDate(r) })).sort((a, b) => a.next.localeCompare(b.next));
-  return `
-  <div class="section-head" style="margin-top:4px"><h2>Pay</h2></div>
-  <section class="card hero">
-    <div class="eyebrow">Pay anyone by UPI</div>
-    <p class="muted" style="margin:8px 0 14px;font-size:14px">Opens your UPI app with the amount filled in, then logs the payment here.</p>
-    <div class="search-box">${I.qr}<input id="pay-vpa" placeholder="UPI ID or paste a upi:// link" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
-    <button class="btn accent" data-act="pay-new" style="margin-top:12px">Continue</button>
+  return `<section class="card">
+    <div class="head"><div class="eyebrow">Pay by UPI</div></div>
+    <div class="search-box">${I.qr}<input id="pay-vpa" aria-label="UPI ID" placeholder="UPI ID or upi:// link" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+    <p class="hint">Opens your UPI app with the amount filled in, then logs it here.</p>
+    <button class="btn accent" data-act="pay-new" style="margin-top:14px">Continue</button>
   </section>
 
-  <div class="section-head"><h2>Saved</h2><button class="link" data-act="new-person" data-upi="1">+ Add payee</button></div>
-  ${payees.length ? `<div class="list">${payees.map((p) => `<button class="row" data-act="pay-person" data-id="${p.id}">
-      <div class="ic" style="font-weight:750">${esc(p.name[0] || '?')}</div>
-      <div class="mid"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.vpa)}</div></div><span class="chev">${I.chev}</span></button>`).join('')}</div>`
-    : `<div class="empty"><b>No saved payees</b>Add the shop, friend or bill you pay most.</div>`}
+  <div class="section-head"><h2>Saved</h2><button class="link" data-act="new-person">Add</button></div>
+  ${payees.length ? `<div class="list">${payees.map((p) => `<button class="row" data-act="pay-person" data-id="${p.id}"><div class="ic">${esc(p.name[0] || '?')}</div><div class="mid"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.vpa)}</div></div><span class="chev">${I.chev}</span></button>`).join('')}</div>`
+    : '<div class="empty"><b>No one saved yet</b>Add the shop, friend or bill you pay most.</div>'}
 
   <div class="section-head"><h2>Bills</h2><button class="link" data-act="settings-page" data-page="money">Manage</button></div>
-  ${upcoming.length ? `<div class="list">${upcoming.map((r) => `<div class="row" style="cursor:default">
-      <div class="ic">${I.repeat}</div>
-      <div class="mid"><div class="t">${esc(r.name)}</div><div class="s">Next on ${esc(fmtDay(r.next))} · added for you automatically</div></div>
-      <div class="amt">${money(r.amount)}</div></div>`).join('')}</div>`
-    : `<div class="empty"><b>No recurring bills</b>Add rent, recharges or subscriptions in Settings → Money & bills.</div>`}`;
+  ${upcoming.length ? `<div class="list">${upcoming.map((r) => `<div class="row"><div class="ic">${I.repeat}</div><div class="mid"><div class="t">${esc(r.name)}</div><div class="s">Next on ${esc(fmtDay(r.next))}</div></div><div class="amt">${money(r.amount)}</div></div>`).join('')}</div>`
+    : '<div class="empty"><b>No repeating bills</b>Add rent, recharges or subscriptions and they’re logged for you on the day.</div>'}`;
 }
 
 function settingsView() {
   const s = state.settings; const sound = s.sound !== false;
-  const item = (page, icon, t, sub) => `<button class="row wrap" data-act="settings-page" data-page="${page}"><div class="ic">${I[icon]}</div><div class="mid"><div class="t">${t}</div><div class="s">${sub}</div></div><span class="chev">${I.chev}</span></button>`;
-  const toggle = (act, icon, t, sub, on) => `<button class="row wrap" data-act="${act}" role="switch" aria-checked="${on}"><div class="ic">${I[icon]}</div><div class="mid"><div class="t">${t}</div><div class="s">${sub}</div></div><span class="switch ${on ? 'on' : ''}"></span></button>`;
+  const item = (page, icon, t, sub) => `<button class="row" data-act="settings-page" data-page="${page}"><div class="ic">${I[icon]}</div><div class="mid"><div class="t">${t}</div><div class="s">${sub}</div></div><span class="chev">${I.chev}</span></button>`;
+  const toggle = (act, icon, t, sub, on) => `<button class="row wrap" data-act="${act}" role="switch" aria-checked="${on}"><div class="ic">${I[icon]}</div><div class="mid"><div class="t">${t}</div>${sub ? `<div class="s">${sub}</div>` : ''}</div><span class="switch ${on ? 'on' : ''}"></span></button>`;
   const cur = ['dark', 'light', 'auto'].includes(s.theme) ? s.theme : 'dark';
   return `<div class="section-head first"><h2>Money</h2></div>
-    <div class="list">
-      ${item('money', 'rupee', 'Money & bills', 'Opening balances, monthly budget, recurring bills')}
-      ${item('tags', 'tag', 'Accounts & tags', 'Accounts, whose money, categories, people')}
-      ${item('rewind', 'clock', 'Rewind', 'How often you get a wrap-up')}
-    </div>
+    <div class="list">${item('money', 'rupee', 'Money & bills', 'Opening balance, monthly budget, repeating bills')}${item('tags', 'tag', 'Accounts & tags', 'Accounts, categories, people')}${item('rewind', 'clock', 'Rewind', 'How often you get a wrap-up')}</div>
     <div class="section-head"><h2>Look and sound</h2></div>
     <div class="list">
-      <div class="row static"><div class="ic">${I.theme}</div><div class="mid"><div class="t">Theme</div></div>
+      <div class="row"><div class="ic">${I.theme}</div><div class="mid"><div class="t">Theme</div></div>
         <div class="seg mini" role="group" aria-label="Theme">${[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Auto']].map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-act="set-theme" data-v="${v}">${l}</button>`).join('')}</div></div>
-      ${toggle('toggle-sound', 'sound', 'Sounds and haptics', 'Taps and chimes as you use the app', sound)}
-      ${sound && IOS ? toggle('toggle-silent', 'sound', 'Play on silent', 'Hear sounds even with the ring switch off. Turning this on pauses Spotify and other music apps.', s.soundSilent === true) : ''}
-      ${sound ? `<button class="row wrap" data-act="test-sound"><div class="ic">${I.rupee}</div><div class="mid"><div class="t">Test the sounds</div><div class="s">Plays money in, then money out</div></div><span class="chev">${I.chev}</span></button>` : ''}
+      ${toggle('toggle-sound', 'sound', 'Sounds and haptics', '', sound)}
+      ${sound && IOS ? toggle('toggle-silent', 'sound', 'Play on silent', 'Plays with the ring switch off, but pauses music apps', s.soundSilent === true) : ''}
     </div>
     <div class="section-head"><h2>Privacy and data</h2></div>
-    <div class="list">
-      ${item('privacy', 'lock', 'Privacy & lock', 'Passcode, hide amounts, hidden entries')}
-      ${item('export', 'download', 'Export & backup', 'Excel, backup file, restore')}
-      ${item('device', 'device', 'This device', 'Snapshots, demo data, erase')}
-    </div>
-    <p class="foot-note">Everything stays on this device. Keep a backup now and then.<br><button class="link" data-act="check-update">Version ${S.VERSION} · check for updates</button></p>`;
+    <div class="list">${item('privacy', 'lock', 'Privacy & lock', 'Passcode, hidden amounts and entries')}${item('export', 'download', 'Export & backup', 'Spreadsheet, backup file, restore')}${item('device', 'device', 'This device', 'Daily copies, erase')}</div>
+    <p class="foot-note"><button class="link" data-act="check-update">Version ${S.VERSION}, check for updates</button></p>`;
 }
 
 // ================================================================ sheets
 let sheetStack = [];
+let swapNext = false; // the next sheet takes the place of the one on top, without sliding
 let reloadWhenFree = false; // an update arrived while a sheet was open: reload once it closes
 // iOS Safari ignores overflow:hidden on body, so the page behind a sheet kept scrolling and jumping.
 // Pinning the body in place (and putting it back where it was) is the reliable fix.
 let lockedY = 0;
 function lockScroll() {
+  if (document.body.classList.contains('sheet-open')) return;
   lockedY = window.scrollY;
   Object.assign(document.body.style, { position: 'fixed', top: `-${lockedY}px`, left: '0', right: '0', width: '100%' });
   document.body.classList.add('sheet-open');
@@ -545,7 +483,9 @@ function unlockScroll() {
   document.body.classList.remove('sheet-open');
   window.scrollTo(0, lockedY);
 }
-function openSheet(title, body, { onMount, wide } = {}) {
+function openSheet(title, body, { onMount, key } = {}) {
+  const old = swapNext ? sheetStack.pop() : null; swapNext = false;
+  if (old) { old.onClose?.(); old.bd.remove(); old.sh.remove(); }
   const bd = document.createElement('div'); bd.className = 'backdrop';
   const sh = document.createElement('div'); sh.className = 'sheet'; sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-modal', 'true'); sh.setAttribute('aria-label', title);
   sh.innerHTML = `<div class="grab"></div><div class="sheet-head"><h3>${esc(title)}</h3><button class="x" data-act="close-sheet" aria-label="Close">${I.x}</button></div><div class="sheet-body">${body}</div>`;
@@ -554,15 +494,20 @@ function openSheet(title, body, { onMount, wide } = {}) {
   bd.style.zIndex = 40 + sheetStack.length * 2; sh.style.zIndex = 41 + sheetStack.length * 2;
   document.body.append(bd, sh);
   if (!sheetStack.length) lockScroll();
-  requestAnimationFrame(() => { bd.classList.add('show'); sh.classList.add('show'); });
+  if (old) { bd.classList.add('show'); sh.classList.add('show'); } else requestAnimationFrame(() => { bd.classList.add('show'); sh.classList.add('show'); });
   bd.addEventListener('click', () => closeSheet());
-  const rec = { bd, sh };
+  const rec = { bd, sh, key };
   if (!sheetStack.length) ui.moved = null;
   sheetStack.push(rec);
   dragToClose(sh);
-  X.play('open');
+  if (!old) X.play('open');
   onMount?.(sh);
   return sh;
+}
+/** If this page is already the top sheet, update it where it is. (It used to slide away and a new copy slide in.) */
+function redrawSheet(key, html) {
+  const top = sheetStack.at(-1); if (top?.key !== key) return false;
+  setHTML($('.sheet-body', top.sh), html); return true;
 }
 /** Pull a sheet down by its handle or title to close it. */
 function dragToClose(sh) {
@@ -583,23 +528,23 @@ function dragToClose(sh) {
   };
   sh.addEventListener('touchend', end); sh.addEventListener('touchcancel', end);
 }
-function closeSheet() {
+function closeSheet(quiet = false) {
   const rec = sheetStack.pop();
   if (!rec) return;
   rec.onClose?.();
-  X.play('close');
+  if (!quiet) X.play('close');
   rec.bd.classList.add('closing'); rec.sh.classList.add('closing');
   rec.sh.style.transform = '';
   rec.bd.classList.remove('show'); rec.sh.classList.remove('show');
-  setTimeout(() => { rec.bd.remove(); rec.sh.remove(); }, 340);
-  if (!sheetStack.length) { unlockScroll(); if (reloadWhenFree) setTimeout(() => location.reload(), 500); }
+  rec.sh.contains(document.activeElement) && document.activeElement.blur(); // put the keyboard away with it
+  setTimeout(() => { rec.bd.remove(); rec.sh.remove(); }, 260);
+  if (!sheetStack.length) { unlockScroll(); if (reloadWhenFree) setTimeout(applyUpdate, 500); }
 }
-function closeAllSheets() { while (sheetStack.length) closeSheet(); }
-function replaceSheet(title, body, opts) { const r = sheetStack.pop(); if (r) { r.bd.remove(); r.sh.remove(); } const sh = openSheet(title, body, opts); sh.classList.add('show'); sheetStack.at(-1).bd.classList.add('show'); return sh; }
+function closeAllSheets() { for (let n = 0; sheetStack.length; n++) closeSheet(n > 0); }
 
 function ask(title, text, ok = 'OK', danger = false) {
   return new Promise((resolve) => {
-    const sh = openSheet(title, `<p class="lead">${text}</p><div class="btn-row"><button class="btn ghost" data-r="0">Cancel</button><button class="btn ${danger ? 'danger' : 'accent'}" data-r="1">${esc(ok)}</button></div>`);
+    const sh = openSheet(title, `<p class="lead">${text}</p><div class="btn-row"><button class="btn" data-r="0">Cancel</button><button class="btn ${danger ? 'danger' : 'accent'}" data-r="1">${esc(ok)}</button></div>`);
     let done = false;
     const finish = (v) => { if (done) return; done = true; if (sheetStack.at(-1)?.sh === sh) closeSheet(); resolve(v); };
     sh.addEventListener('click', (e) => { const b = e.target.closest('[data-r]'); if (b) finish(b.dataset.r === '1'); });
@@ -608,7 +553,7 @@ function ask(title, text, ok = 'OK', danger = false) {
 }
 function prompt1(title, label, value = '', { placeholder = '', inputmode = 'text', ok = 'Save' } = {}) {
   return new Promise((resolve) => {
-    const sh = openSheet(title, `<div class="field" style="margin-top:0"><label class="eyebrow" for="p1">${esc(label)}</label><input class="input" id="p1" value="${esc(value)}" placeholder="${esc(placeholder)}" inputmode="${inputmode}"></div><div class="btn-row"><button class="btn ghost" data-r="0">Cancel</button><button class="btn accent" data-r="1">${esc(ok)}</button></div>`);
+    const sh = openSheet(title, `<div class="field"><label class="eyebrow" for="p1">${esc(label)}</label><input class="input" id="p1" value="${esc(value)}" placeholder="${esc(placeholder)}" inputmode="${inputmode}"></div><div class="btn-row"><button class="btn" data-r="0">Cancel</button><button class="btn accent" data-r="1">${esc(ok)}</button></div>`);
     const inp = $('#p1', sh); if (FINE) setTimeout(() => inp.focus(), 300);
     let done = false;
     const finish = (v) => { if (done) return; done = true; if (sheetStack.at(-1)?.sh === sh) closeSheet(); resolve(v); };
@@ -623,7 +568,7 @@ function toast(msg, action) {
   let t = $('.toast');
   if (!t) { t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); document.body.append(t); }
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
-  if (action) t.querySelector('button').onclick = () => { action.run(); t.classList.remove('show'); };
+  if (action) t.querySelector('button').onclick = () => { t.classList.remove('show'); action.run(); }; // hide first: undoing shows its own message here
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2400);
@@ -648,19 +593,19 @@ function entrySheet(existing, preset = {}) {
   const opt = (group, val, label, cur) => `<button class="opt ${cur === val ? 'on' : ''}" data-pick="${group}" data-v="${esc(val ?? '')}">${esc(label)}</button>`;
   function body() {
     const spendy = e.type !== 'received';
-    const methods = spendy ? [['cash', 'Cash'], ['upi', 'UPI'], ['credit', 'Credit card'], ['debit', 'Debit card']] : [['cash', 'Cash'], ['upi', 'Bank · UPI']];
+    const methods = spendy ? [['cash', 'Cash'], ['upi', 'UPI'], ['credit', 'Credit card'], ['debit', 'Debit card']] : [['cash', 'Cash'], ['upi', 'Bank (UPI)']];
     if (!spendy && !['cash', 'upi'].includes(e.method)) e.method = 'upi';
     // most used first; the tags the Health rules post under aren't choices for an entry you make by hand
     const cats = C.byUsage(state.categories, used('categoryId')).filter((c) => c.id !== H.PENALTY_CATEGORY.id || e.categoryId === c.id);
     const sources = C.byUsage(state.sources, used('sourceId')).filter((x) => x.id !== H.REWARD_SOURCE.id || e.sourceId === x.id);
     const people = C.byUsage(state.people, used('personId'));
-    const whose = `<div class="field"><div class="eyebrow label">${spendy ? 'Whose money' : 'From'} <span class="faint">optional</span></div><div class="opts">${sources.map((x) => opt('sourceId', x.id, x.name, e.sourceId)).join('')}<button class="opt add" data-act="add-inline" data-kind="sources">+ New</button></div></div>`;
+    const whose = `<div class="field"><div class="eyebrow label">${spendy ? 'Whose money' : 'From'} <span class="faint">optional</span></div><div class="opts">${sources.map((x) => opt('sourceId', x.id, x.name, e.sourceId)).join('')}<button class="opt add" data-act="add-inline" data-kind="sources">New</button></div></div>`;
     return `
     <div class="seg" role="tablist">${[['spent', 'Spent'], ['received', 'Received'], ['forSomeone', 'For someone']].map(([v, l]) => `<button class="${e.type === v ? 'on' : ''}" data-pick="type" data-v="${v}">${l}</button>`).join('')}</div>
     <div class="field"><label class="eyebrow" for="f-amt">Amount</label>
-      <div class="amount-box"><span class="cur">₹</span><input id="f-amt" class="num" inputmode="decimal" placeholder="0" value="${e.amount ? (e.amount / 100).toString() : ''}" autocomplete="off"><button class="calc-btn" data-act="calc-into" aria-label="Calculator">${I.calc}</button></div></div>
-    ${spendy ? `<div class="field"><div class="eyebrow label">Category</div><div class="cats">${cats.map((c) => `<button class="cat ${e.categoryId === c.id ? 'on' : ''}" data-pick="categoryId" data-v="${c.id}"><span class="e">${esc(c.icon || '•')}</span>${esc(c.name)}</button>`).join('')}</div></div>` : ''}
-    ${e.type === 'forSomeone' ? `<div class="field"><div class="eyebrow label">For whom</div><div class="opts">${people.map((x) => opt('personId', x.id, x.name, e.personId)).join('')}<button class="opt add" data-act="add-inline" data-kind="people">+ New</button></div>
+      <div class="amount-box lg"><span class="cur">₹</span><input id="f-amt" class="num" inputmode="decimal" placeholder="0" value="${e.amount ? (e.amount / 100).toString() : ''}" autocomplete="off"><button class="calc-btn" data-act="calc-into" aria-label="Calculator">${I.calc}</button></div></div>
+    ${spendy ? `<div class="field"><div class="eyebrow label">Category</div><div class="cats">${cats.map((c) => `<button class="cat ${e.categoryId === c.id ? 'on' : ''}" data-pick="categoryId" data-v="${c.id}"><span class="e">${catIcon(c)}</span>${esc(c.name)}</button>`).join('')}</div></div>` : ''}
+    ${e.type === 'forSomeone' ? `<div class="field"><div class="eyebrow label">For whom</div><div class="opts">${people.map((x) => opt('personId', x.id, x.name, e.personId)).join('')}<button class="opt add" data-act="add-inline" data-kind="people">New</button></div>
       <div class="check ${e.expectBack ? 'on' : ''}" data-toggle="expectBack"><span class="box">${e.expectBack ? I.check : ''}</span><div><div class="t">They'll pay me back</div><div class="s">Shows up under People until it's settled.</div></div></div></div>` : ''}
     <div class="field"><label class="eyebrow" for="f-note">${spendy ? 'What for?' : 'What was it?'} <span class="faint">optional</span></label><input class="input" id="f-note" value="${esc(e.note)}" placeholder="${spendy ? 'Lunch, auto, books…' : 'Pocket money, salary…'}"></div>
     <div class="field"><div class="eyebrow label">${spendy ? 'Paid via' : 'Got it in'}</div><div class="opts">${methods.map(([v, l]) => opt('method', v, l, e.method)).join('')}</div></div>
@@ -681,7 +626,7 @@ function entrySheet(existing, preset = {}) {
     const a = $('#f-amt', sh); if (a) e.amount = amtOf(a.value);
     e.note = $('#f-note', sh)?.value.trim() || ''; e.date = $('#f-date', sh)?.value || today(); e.time = $('#f-time', sh)?.value || '';
   };
-  const redraw = () => { pull(); const y = sh.scrollTop; bodyEl.innerHTML = body(); sh.scrollTop = y; };
+  const redraw = () => { pull(); setHTML(bodyEl, body()); };
   if (!existing) if (FINE) setTimeout(() => $('#f-amt', sh)?.focus(), 350);
 
   sh.addEventListener('click', async (ev) => {
@@ -706,10 +651,10 @@ function entrySheet(existing, preset = {}) {
       const kind = ev.target.closest('[data-act]').dataset.kind;
       pull();
       const name = await prompt1(kind === 'people' ? 'New person' : 'Whose money', 'Name', '', { placeholder: kind === 'people' ? 'Aman' : 'Grandmother, Shagan…', ok: 'Add' });
-      if (name) { const item = { id: S.uid(), name }; state[kind].push(item); S.save(state); e[kind === 'people' ? 'personId' : 'sourceId'] = item.id; bodyEl.innerHTML = body(); }
+      if (name) { const item = { id: S.uid(), name }; state[kind].push(item); S.save(state); e[kind === 'people' ? 'personId' : 'sourceId'] = item.id; setHTML(bodyEl, body()); }
     } else if (act === 'calc-into') {
       pull();
-      openCalc(e.amount ? String(e.amount / 100) : '', (v) => { e.amount = C.toPaise(v); bodyEl.innerHTML = body(); });
+      openCalc(e.amount ? String(e.amount / 100) : '', (v) => { e.amount = C.toPaise(v); setHTML(bodyEl, body()); });
     } else if (act === 'save-entry') {
       pull();
       if (!(e.amount > 0)) { const box = $('.amount-box', sh); box.classList.remove('nope'); void box.offsetWidth; box.classList.add('nope'); sh.scrollTop = 0; if (FINE) $('#f-amt', sh).focus(); return warn('Enter an amount'); }
@@ -740,26 +685,26 @@ function deleteEntry(id) {
 // ---------------------------------------------------------------- transfer
 function transferSheet(existing) {
   const t = existing ? { ...existing } : { type: 'transfer', kind: 'account', amount: 0, date: today(), time: nowTime(), accountId: state.accounts[0]?.id, toAccountId: state.accounts[1]?.id || state.accounts[0]?.id, note: '' };
-  const kinds = [['account', 'Accounts'], ['toBank', 'Cash → Bank'], ['toCash', 'Bank → Cash'], ['cardBill', 'Card bill']];
+  const kinds = [['account', 'Accounts'], ['toBank', 'Deposit'], ['toCash', 'Withdraw'], ['cardBill', 'Card bill']];
   const hint = { account: 'Move money between your accounts. Cash and bank totals stay the same.', toBank: 'You deposited cash into the bank.', toCash: 'You withdrew cash from an ATM or bank.', cardBill: 'You paid your credit card bill from the bank.' };
   const body = () => `
-    <div class="seg">${kinds.map(([v, l]) => `<button class="${t.kind === v ? 'on' : ''}" data-k="${v}" style="font-size:10.5px;letter-spacing:.05em">${l}</button>`).join('')}</div>
-    <p class="muted" style="font-size:13.5px;margin:12px 2px 0">${hint[t.kind]}</p>
-    <div class="field"><label class="eyebrow" for="t-amt">Amount</label><div class="amount-box"><span class="cur">₹</span><input id="t-amt" class="num" inputmode="decimal" placeholder="0" value="${t.amount ? t.amount / 100 : ''}"></div></div>
+    <div class="seg">${kinds.map(([v, l]) => `<button class="${t.kind === v ? 'on' : ''}" data-k="${v}">${l}</button>`).join('')}</div>
+    <p class="hint">${hint[t.kind]}</p>
+    <div class="field"><label class="eyebrow" for="t-amt">Amount</label><div class="amount-box lg"><span class="cur">₹</span><input id="t-amt" class="num" inputmode="decimal" placeholder="0" value="${t.amount ? t.amount / 100 : ''}"></div></div>
     ${t.kind === 'account' ? `<div class="field"><div class="eyebrow label">From</div><div class="opts">${state.accounts.map((a) => `<button class="opt ${t.accountId === a.id ? 'on' : ''}" data-from="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">To</div><div class="opts">${state.accounts.map((a) => `<button class="opt ${t.toAccountId === a.id ? 'on' : ''}" data-to="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>` : ''}
     <div class="field"><div class="eyebrow label">When</div><div class="opts"><input class="input num" type="date" id="t-date" value="${t.date}"><input class="input num" type="time" id="t-time" value="${t.time || ''}"></div></div>
     <div class="field"><label class="eyebrow" for="t-note">Note <span class="faint">optional</span></label><input class="input" id="t-note" value="${esc(t.note || '')}"></div>
-    <div class="btn-row">${existing ? `<button class="btn danger" data-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-save>${existing ? 'Save changes' : 'Transfer'}</button></div>`;
+    <div class="btn-row stick">${existing ? `<button class="btn danger fit" data-del aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-save>${existing ? 'Save changes' : 'Transfer'}</button></div>`;
   const sh = openSheet(existing ? 'Edit transfer' : 'Transfer', body());
   const el = $('.sheet-body', sh);
   const pull = () => { t.amount = amtOf($('#t-amt', sh).value); t.date = $('#t-date', sh).value || today(); t.time = $('#t-time', sh).value; t.note = $('#t-note', sh).value.trim(); };
   sh.addEventListener('click', (ev) => {
     const g = ev.target.closest('[data-k],[data-from],[data-to],[data-save],[data-del]');
     if (!g) return;
-    if (g.dataset.k) { pull(); t.kind = g.dataset.k; el.innerHTML = body(); }
-    else if (g.dataset.from) { pull(); t.accountId = g.dataset.from; el.innerHTML = body(); }
-    else if (g.dataset.to) { pull(); t.toAccountId = g.dataset.to; el.innerHTML = body(); }
+    if (g.dataset.k) { pull(); t.kind = g.dataset.k; setHTML(el, body()); }
+    else if (g.dataset.from) { pull(); t.accountId = g.dataset.from; setHTML(el, body()); }
+    else if (g.dataset.to) { pull(); t.toAccountId = g.dataset.to; setHTML(el, body()); }
     else if (g.hasAttribute('data-del')) deleteEntry(existing.id);
     else {
       pull();
@@ -785,7 +730,7 @@ function openCalc(initial = '', onUse) {
   const keys = ['C', '(', ')', '÷', '7', '8', '9', '×', '4', '5', '6', '−', '1', '2', '3', '+', '%', '0', '.', '⌫'];
   const sh = openSheet('Calculator', `<div class="calc-display"><div class="expr"></div><div class="res num">₹0</div></div>
     <div class="keys">${keys.map((k) => `<button class="key ${'÷×−+'.includes(k) ? 'op' : ''} ${'C()%⌫'.includes(k) ? 'fn' : ''}" data-k="${k}">${k}</button>`).join('')}</div>
-    <div class="btn-row"><button class="btn ghost" data-k="=">=</button><button class="btn accent" data-use>${onUse ? 'Use amount' : 'Log as entry'}</button></div>`);
+    <div class="btn-row"><button class="btn" data-k="=">=</button><button class="btn accent" data-use>${onUse ? 'Use amount' : 'Log as entry'}</button></div>`);
   draw(sh);
   sh.addEventListener('click', (ev) => {
     const k = ev.target.closest('[data-k]')?.dataset.k;
@@ -819,7 +764,7 @@ function openSearch() {
       return hay.includes(q);
     });
     const sum = C.summarize(hits);
-    out.innerHTML = hits.length ? `<p class="faint" style="margin:14px 4px 0;font-size:13px">${hits.length} match${hits.length === 1 ? '' : 'es'} · spent ${rs(sum.spent)} · received ${rs(sum.received)}</p>${groupedList(hits.slice(0, 80), { showDayTotal: false })}`
+    out.innerHTML = hits.length ? `<p class="faint" style="margin:14px 4px 0;font-size:13px">${hits.length} match${hits.length === 1 ? '' : 'es'}, spent ${rs(sum.spent)}, received ${rs(sum.received)}</p>${groupedList(hits.slice(0, 80), { showDayTotal: false })}`
       : `<p class="faint" style="text-align:center;margin:30px 0">No matches.</p>`;
   };
   inp.addEventListener('input', run); run();
@@ -832,9 +777,8 @@ function accountSheet(id) {
   const bal = C.accountBalances(state).find((x) => x.id === id);
   const ents = visibleEntries().filter((e) => e.accountId === id || e.toAccountId === id);
   openSheet(a.name, `
-    <div class="card hero acct"><div class="eyebrow">Left in ${esc(a.name)}</div><div class="total num money" style="font:750 36px/1.1 var(--display);margin-top:8px">${rs(bal.left)}</div>
-      <div class="meta"><div>In<b>${money(bal.in)}</b></div><div>Out<b>${money(bal.spent)}</b></div><div>Entries<b>${bal.entries}</b></div></div></div>
-    <div class="btn-row" style="margin-top:12px"><button class="btn ghost sm" data-act="rename-account" data-id="${id}" style="flex:1">${I.edit} Rename</button><button class="btn ghost sm" data-act="transfer" style="flex:1">${I.swap} Transfer</button>${state.accounts.length > 1 ? `<button class="btn danger sm" data-act="delete-account" data-id="${id}" aria-label="Delete account">${I.trash}</button>` : ''}</div>
+    <div class="card"><div class="big">${money(bal.left)}</div><div class="foot">${money(bal.in)} in, ${money(bal.spent)} out</div></div>
+    <div class="btn-row" style="margin-top:12px"><button class="btn sm" data-act="rename-account" data-id="${id}" style="flex:1">Rename</button><button class="btn sm" data-act="transfer" style="flex:1">Transfer</button>${state.accounts.length > 1 ? `<button class="btn danger sm" data-act="delete-account" data-id="${id}" aria-label="Delete account">${I.trash}</button>` : ''}</div>
     ${groupedList(ents)}`);
 }
 
@@ -842,14 +786,14 @@ function accountSheet(id) {
 function payFlow(target) {
   const p = { amount: target.amount || 0, note: '', categoryId: null, accountId: state.accounts[0]?.id };
   const sh = openSheet(`Pay ${target.name || target.vpa}`, `
-    <div class="row" style="cursor:default"><div class="ic" style="font-weight:750">${esc((target.name || target.vpa)[0])}</div><div class="mid"><div class="t">${esc(target.name || target.vpa)}</div><div class="s">${esc(target.vpa)}</div></div></div>
-    <div class="field"><label class="eyebrow" for="pay-amt">Amount</label><div class="amount-box"><span class="cur">₹</span><input id="pay-amt" class="num" inputmode="decimal" placeholder="0" value="${p.amount ? p.amount / 100 : ''}"></div></div>
+    ${target.name ? `<p class="lead">${esc(target.vpa)}</p>` : ''}
+    <div class="field"><label class="eyebrow" for="pay-amt">Amount</label><div class="amount-box lg"><span class="cur">₹</span><input id="pay-amt" class="num" inputmode="decimal" placeholder="0" value="${p.amount ? p.amount / 100 : ''}"></div></div>
     <div class="field"><label class="eyebrow" for="pay-note">Note <span class="faint">shows in UPI too</span></label><input class="input" id="pay-note" placeholder="Chai, rent, split…"></div>
-    <div class="field"><div class="eyebrow label">Category</div><div class="cats">${state.categories.map((c) => `<button class="cat" data-cat="${c.id}"><span class="e">${esc(c.icon)}</span>${esc(c.name)}</button>`).join('')}</div></div>
+    <div class="field"><div class="eyebrow label">Category</div><div class="cats">${C.byUsage(state.categories, C.usage(state.entries, 'categoryId')).filter((c) => c.id !== H.PENALTY_CATEGORY.id).map((c) => `<button class="cat" data-cat="${c.id}"><span class="e">${catIcon(c)}</span>${esc(c.name)}</button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">Account</div><div class="opts">${state.accounts.map((a, i) => `<button class="opt ${i === 0 ? 'on' : ''}" data-acc="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>
-    ${IOS ? `<div class="eyebrow" style="margin:20px 2px 8px">Pay with</div><div class="opts three">${['gpay', 'phonepe', 'paytm'].map((a) => `<button class="btn accent" data-upi="${a}" style="padding:14px 4px;font-size:14px">${C.UPI_APPS[a].label}</button>`).join('')}</div><button class="btn ghost" data-log style="margin-top:10px">Just log it</button>`
-      : `<div class="btn-row"><button class="btn ghost" data-log>Just log it</button><button class="btn accent" data-upi="default">Open UPI app</button></div>`}
-    <p class="faint" style="font-size:12.5px;text-align:center;margin-top:14px">Your UPI app does the paying. Balance never sees your PIN or bank details.</p>`);
+    ${IOS ? `<div class="eyebrow" style="margin:20px 2px 8px">Pay with</div><div class="opts three">${['gpay', 'phonepe', 'paytm'].map((a) => `<button class="btn accent" data-upi="${a}" style="padding:14px 4px;font-size:14px">${C.UPI_APPS[a].label}</button>`).join('')}</div><button class="btn" data-log style="margin-top:10px">Just log it</button>`
+      : `<div class="btn-row"><button class="btn" data-log>Just log it</button><button class="btn accent" data-upi="default">Open UPI app</button></div>`}
+    <p class="hint">Your UPI app does the paying. Balance never sees your PIN or bank details.</p>`);
   if (FINE) setTimeout(() => $('#pay-amt', sh).focus(), 300);
   const build = () => ({ id: S.uid(), createdAt: Date.now(), type: 'spent', method: 'upi', date: today(), time: nowTime(),
     amount: amtOf($('#pay-amt', sh).value), note: $('#pay-note', sh).value.trim() || target.name || target.vpa,
@@ -886,19 +830,18 @@ function openRewind() {
   const w = C.rewindWindow(freq);
   const r = C.rewind(state, w.from, w.to);
   const cat = r.topCat && byId(state.categories, r.topCat.key);
-  const ch = r.change == null ? 'Nothing to compare with yet.' : `${r.change > 0 ? '▲' : '▼'} ${Math.abs(Math.round(r.change * 100))}% vs the ${freq === 'monthly' ? 'month' : 'week'} before (${rs(r.prevSpent)}).`;
+  const ch = r.change == null ? 'Nothing to compare with yet.' : `${Math.abs(Math.round(r.change * 100))}% ${r.change > 0 ? 'more' : 'less'} than the ${freq === 'monthly' ? 'month' : 'week'} before (${rs(r.prevSpent)}).`;
   openSheet(`${w.label} rewind`, `
-    <div class="rewind-hero"><div class="eyebrow">${esc(fmtDay(w.from))} – ${esc(fmtDay(w.to))}</div>
-      <div class="big num money">${rs(r.spent)}</div><div class="muted">spent across ${r.days} days</div>
-      <p class="faint" style="font-size:13.5px;margin-top:10px">${ch}</p></div>
+    <div class="eyebrow">Spent, ${esc(fmtDay(w.from))} to ${esc(fmtDay(w.to))}</div><div class="big">${money(r.spent)}</div>
+      <p class="hint" style="margin:6px 0 16px">${ch}</p>
     <div class="rw-grid">
       <div class="stat"><div class="eyebrow">Received</div><div class="v pos">${money(r.received)}</div></div>
       <div class="stat"><div class="eyebrow">Per day</div><div class="v">${money(r.avgPerDay)}</div></div>
-      <div class="stat"><div class="eyebrow">Top category</div><div class="v">${cat ? `${esc(cat.icon)} ${esc(cat.name)}` : '—'}</div></div>
+      <div class="stat"><div class="eyebrow">Top category</div><div class="v">${cat ? esc(cat.name) : '—'}</div></div>
       <div class="stat"><div class="eyebrow">No-spend days</div><div class="v">${r.noSpendDays}</div></div>
     </div>
     ${r.biggest ? `<div class="eyebrow" style="margin:22px 2px 10px">Biggest spend</div>${entryRow(r.biggest)}` : ''}
-    <div class="btn-row"><button class="btn accent" data-act="close-sheet">Nice</button></div>`);
+    <div class="btn-row"><button class="btn accent" data-act="close-sheet">Done</button></div>`);
   state.settings.lastRewind = w.to; S.save(state);
 }
 
@@ -909,27 +852,27 @@ function settingsPage(page) {
   let title = '', html = '', mount;
   if (page === 'money') {
     title = 'Money & bills';
-    const rupeeField = (id, label, val, hint) => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box"><span class="cur">₹</span><input id="${id}" class="num" inputmode="decimal" value="${val ? val / 100 : ''}" placeholder="0" style="font-size:24px"></div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
+    const rupeeField = (id, label, val, hint) => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box"><span class="cur">₹</span><input id="${id}" class="num" inputmode="decimal" value="${val ? val / 100 : ''}" placeholder="0"></div>${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
     html = `${rupeeField('m-cash', 'Opening cash', s.openingCash, 'What you had in hand before your first entry.')}
-      ${rupeeField('m-bank', 'Opening bank · UPI', s.openingBank)}
+      ${rupeeField('m-bank', 'Opening bank, UPI', s.openingBank)}
       ${rupeeField('m-budget', 'Monthly budget', s.monthlyBudget, 'Leave empty to work out “safe to spend” from your balance instead.')}
       <button class="btn accent" data-save-money style="margin-top:16px">Save</button>
-      <div class="section-head"><h2>Recurring bills</h2><button class="link" data-add-bill>+ Add</button></div>
-      <div class="card" style="padding:2px 18px">${(state.recurring || []).length ? state.recurring.map((r) => `<div class="line-item"><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${rs(r.amount)} · day ${r.day} of each month · ${esc(C.METHODS[r.method]?.label)}</div></div><button class="btn sm ghost" data-pause="${r.id}">${r.paused ? 'Resume' : 'Pause'}</button><button class="btn sm danger" data-del-bill="${r.id}" aria-label="Delete bill">${I.trash}</button></div>`).join('') : '<p class="faint" style="padding:14px 0;margin:0">Rent, recharges, subscriptions — added for you on the day.</p>'}</div>`;
+      <div class="section-head"><h2>Recurring bills</h2><button class="link" data-add-bill>Add</button></div>
+      <div class="card lines">${(state.recurring || []).length ? state.recurring.map((r) => `<div class="line-item"><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${rs(r.amount)}, day ${r.day} of each month, ${esc(C.METHODS[r.method]?.label)}</div></div><button class="btn sm" data-pause="${r.id}">${r.paused ? 'Resume' : 'Pause'}</button><button class="btn sm danger" data-del-bill="${r.id}" aria-label="Delete bill">${I.trash}</button></div>`).join('') : '<p class="faint" style="padding:14px 0;margin:0">Rent, recharges, subscriptions — added for you on the day.</p>'}</div>`;
     mount = (sh) => sh.addEventListener('click', async (ev) => {
       const get = (id) => amtOf($(id, sh).value);
       if (ev.target.closest('[data-save-money]')) { s.openingCash = get('#m-cash'); s.openingBank = get('#m-bank'); s.monthlyBudget = get('#m-budget'); closeSheet(); commit('Saved'); }
       else if (ev.target.closest('[data-add-bill]')) billSheet();
-      else if (ev.target.closest('[data-pause]')) { const r = byId(state.recurring, ev.target.closest('[data-pause]').dataset.pause); r.paused = !r.paused; S.save(state); closeSheet(); settingsPage('money'); render(); }
+      else if (ev.target.closest('[data-pause]')) { const r = byId(state.recurring, ev.target.closest('[data-pause]').dataset.pause); r.paused = !r.paused; S.save(state); settingsPage('money'); render(); }
       else if (ev.target.closest('[data-del-bill]')) {
         const id = ev.target.closest('[data-del-bill]').dataset.delBill;
-        if (await ask('Delete bill?', 'Entries it already added stay in your ledger.', 'Delete', true)) { state.recurring = state.recurring.filter((r) => r.id !== id); S.save(state); closeSheet(); settingsPage('money'); render(); }
+        if (await ask('Delete bill?', 'Entries it already added stay in your ledger.', 'Delete', true)) { state.recurring = state.recurring.filter((r) => r.id !== id); S.save(state); settingsPage('money'); render(); }
       }
     });
   } else if (page === 'tags') {
     title = 'Accounts & tags';
-    const group = (kind, label, hint) => `<div class="section-head"><h2>${label}</h2><button class="link" data-add="${kind}">+ Add</button></div>
-      <div class="card" style="padding:2px 18px">${state[kind].length ? state[kind].map((x) => `<div class="line-item"><div class="grow"><div class="t">${kind === 'categories' ? esc(x.icon) + ' ' : ''}${esc(x.name)}</div>${x.vpa ? `<div class="s">${esc(x.vpa)}</div>` : ''}</div><button class="btn sm ghost" data-ren="${kind}:${x.id}" aria-label="Rename">${I.edit}</button>${kind !== 'accounts' || state.accounts.length > 1 ? `<button class="btn sm danger" data-rm="${kind}:${x.id}" aria-label="Delete">${I.trash}</button>` : ''}</div>`).join('') : `<p class="faint" style="padding:14px 0;margin:0">${hint}</p>`}</div>`;
+    const group = (kind, label, hint) => `<div class="section-head"><h2>${label}</h2><button class="link" data-add="${kind}">Add</button></div>
+      <div class="card lines">${state[kind].length ? state[kind].map((x) => `<div class="line-item">${kind === 'categories' ? `<span class="cat-ic">${catIcon(x)}</span>` : ''}<div class="grow"><div class="t">${esc(x.name)}</div>${x.vpa ? `<div class="s">${esc(x.vpa)}</div>` : ''}</div><button class="btn sm" data-ren="${kind}:${x.id}" aria-label="Rename">${I.edit}</button>${kind !== 'accounts' || state.accounts.length > 1 ? `<button class="btn sm danger" data-rm="${kind}:${x.id}" aria-label="Delete">${I.trash}</button>` : ''}</div>`).join('') : `<p class="faint" style="padding:14px 0;margin:0">${hint}</p>`}</div>`;
     html = group('accounts', 'Accounts', '') + group('sources', 'Whose money', 'Pocket money, grandmother, salary…') + group('categories', 'Categories', '') + group('people', 'People', 'Friends you pay for, or pay by UPI.');
     mount = (sh) => sh.addEventListener('click', async (ev) => {
       const add = ev.target.closest('[data-add]')?.dataset.add;
@@ -939,37 +882,37 @@ function settingsPage(page) {
       else if (ren) await renameTag(...ren.split(':'));
       else if (rm) await removeTag(...rm.split(':'));
       else return;
-      closeSheet(); settingsPage('tags');
+      settingsPage('tags');
     });
   } else if (page === 'rewind') {
     title = 'Rewind';
     html = `<p class="lead">A short wrap-up of where your money went: total spent, top category, biggest spend and no-spend days.</p>
       <div class="field"><div class="eyebrow label">How often</div><div class="opts three">${[['off', 'Off'], ['weekly', 'Weekly'], ['monthly', 'Monthly']].map(([v, l]) => `<button class="opt ${s.rewind === v ? 'on' : ''}" data-rw="${v}">${l}</button>`).join('')}</div></div>
-      <button class="btn ghost" data-act="rewind" style="margin-top:18px">${I.sparkle} See a rewind now</button>`;
+      <button class="btn" data-act="rewind" style="margin-top:18px">See a rewind now</button>`;
     mount = (sh) => sh.addEventListener('click', (ev) => { const v = ev.target.closest('[data-rw]')?.dataset.rw; if (v) { s.rewind = v; s.lastRewind = null; S.save(state); $$('[data-rw]', sh).forEach((b) => b.classList.toggle('on', b.dataset.rw === v)); render(); } });
   } else if (page === 'privacy') {
     title = 'Privacy & lock';
-    html = `<div class="card" style="padding:2px 18px">
-      <div class="line-item"><div class="grow"><div class="t">Passcode</div><div class="s">${s.pinHash ? 'On — asked when you open Balance' : 'Off'}</div></div>${s.pinHash ? `<button class="btn sm ghost" data-pin="change">Change</button><button class="btn sm danger" data-pin="off">Turn off</button>` : `<button class="btn sm accent" data-pin="set">Set passcode</button>`}</div>
+    html = `<div class="card lines">
+      <div class="line-item"><div class="grow"><div class="t">Passcode</div><div class="s">${s.pinHash ? 'On' : 'Off'}</div></div>${s.pinHash ? `<button class="btn sm" data-pin="change">Change</button><button class="btn sm danger" data-pin="off">Turn off</button>` : `<button class="btn sm accent" data-pin="set">Set passcode</button>`}</div>
       ${s.pinHash ? `<div class="line-item"><div class="grow"><div class="t">Lock again after</div><div class="s">Time away from the app</div></div><select class="input" data-lock-after style="width:auto;padding:8px 10px;font-size:14px">${[[0, 'Immediately'], [60, '1 minute'], [300, '5 minutes'], [1800, '30 minutes']].map(([v, l]) => `<option value="${v}" ${Number(s.lockAfter) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
       ${sw('hideAmounts', 'Hide amounts', 'Blur balances until you tap the eye')}
-      ${sw('showHidden', 'Show hidden entries', `${state.entries.filter((e) => e.hidden).length} hidden — they always count in totals`)}
+      ${sw('showHidden', 'Show hidden entries', (() => { const n = state.entries.filter((e) => e.hidden).length; return n ? `${n} hidden, still counted in totals` : 'None hidden'; })())}
     </div>`;
     mount = (sh) => {
       sh.addEventListener('click', async (ev) => {
         const k = ev.target.closest('[data-switch]')?.dataset.switch;
-        if (k) { s[k] = !s[k]; S.save(state); render(); closeSheet(); return settingsPage('privacy'); }
+        if (k) { s[k] = !s[k]; S.save(state); render(); return settingsPage('privacy'); }
         const p = ev.target.closest('[data-pin]')?.dataset.pin;
-        if (p === 'off') { if (await ask('Turn off passcode?', 'Anyone with this device could open your ledger.', 'Turn off', true)) { s.pinHash = null; S.save(state); closeSheet(); settingsPage('privacy'); toast('Passcode removed'); } }
-        else if (p) setPinFlow(() => { closeSheet(); settingsPage('privacy'); });
+        if (p === 'off') { if (await ask('Turn off passcode?', 'Anyone with this device could open your ledger.', 'Turn off', true)) { s.pinHash = null; S.save(state); render(); settingsPage('privacy'); toast('Passcode removed'); } }
+        else if (p) setPinFlow(() => { render(); settingsPage('privacy'); });
       });
       sh.addEventListener('change', (ev) => { if (ev.target.matches('[data-lock-after]')) { s.lockAfter = Number(ev.target.value); S.save(state); toast('Saved'); } });
     };
   } else if (page === 'export') {
     title = 'Export & backup';
-    html = `<div class="card tap" data-x="csv"><div class="set-row"><div class="ic">${I.download}</div><div><div class="t">Excel / CSV</div><div class="s">Every entry as a spreadsheet</div></div></div></div>
-      <div class="card tap" data-x="json"><div class="set-row"><div class="ic">${I.download}</div><div><div class="t">Backup file</div><div class="s">Everything, to restore later or on another phone</div></div></div></div>
-      <label class="card tap" style="display:block"><div class="set-row"><div class="ic">${I.up}</div><div><div class="t">Restore from backup</div><div class="s">Replaces what's on this device</div></div></div><input type="file" accept="application/json,.json" data-restore hidden></label>`;
+    html = `<div class="list"><button class="row wrap" data-x="csv"><div class="ic">${I.download}</div><div class="mid"><div class="t">Excel / CSV</div><div class="s">Every entry as a spreadsheet</div></div></button>
+      <button class="row wrap" data-x="json"><div class="ic">${I.download}</div><div class="mid"><div class="t">Backup file</div><div class="s">Everything, to restore later or on another phone</div></div></button>
+      <label class="row wrap"><div class="ic">${I.up}</div><div class="mid"><div class="t">Restore from backup</div><div class="s">Replaces what's on this device</div></div><input type="file" accept="application/json,.json" data-restore hidden></label></div>`;
     mount = (sh) => {
       sh.addEventListener('click', (ev) => {
         const x = ev.target.closest('[data-x]')?.dataset.x;
@@ -990,30 +933,28 @@ function settingsPage(page) {
   } else if (page === 'device') {
     title = 'This device';
     const snaps = S.listSnapshots();
-    let used = 0; try { used = (localStorage.getItem('ledger.v1') || '').length + (localStorage.getItem('ledger.snapshots') || '').length; } catch { /* ignore */ }
-    html = `<div class="section-head" style="margin-top:0"><h2>Daily snapshots</h2></div>
-      <div class="card" style="padding:2px 18px">${snaps.length ? snaps.map((sn, i) => `<div class="line-item"><div class="grow"><div class="t">${esc(fmtDay(sn.date))}</div><div class="s">${sn.count} entries · ${new Date(sn.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</div></div><button class="btn sm ghost" data-snap="${i}">Restore</button></div>`).join('') : '<p class="faint" style="padding:14px 0;margin:0">A snapshot is kept each day you make changes.</p>'}</div>
-      <div class="btn-row" style="flex-direction:column"><button class="btn accent" data-act="check-update">Check for updates</button><button class="btn ghost" data-demo>Load demo data</button><button class="btn danger" data-erase>Erase everything</button></div>
-      <p class="foot-note">Balance ${S.VERSION} · ${(used / 1024).toFixed(1)} KB stored · ${state.entries.length} entries</p>`;
+    html = `<div class="section-head"><h2>Daily snapshots</h2></div>
+      <div class="card lines">${snaps.length ? snaps.map((sn, i) => `<div class="line-item"><div class="grow"><div class="t">${esc(fmtDay(sn.date))}</div><div class="s">${sn.count} entries, ${new Date(sn.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</div></div><button class="btn sm" data-snap="${i}">Restore</button></div>`).join('') : '<p class="faint" style="padding:14px 0;margin:0">A snapshot is kept each day you make changes.</p>'}</div>
+      <div class="btn-row" style="flex-direction:column"><button class="btn accent" data-act="check-update">Check for updates</button><button class="btn danger" data-erase>Erase everything</button></div>`;
     mount = (sh) => sh.addEventListener('click', async (ev) => {
       const sn = ev.target.closest('[data-snap]')?.dataset.snap;
       if (sn != null) { const snap = S.listSnapshots()[Number(sn)]; if (await ask('Restore snapshot?', `Go back to ${esc(fmtDay(snap.date))} (${snap.count} entries)? What you have now is replaced.`, 'Restore', true)) { swapState(S.parseBackup(JSON.stringify(snap.data))); closeAllSheets(); commit('Snapshot restored'); } }
-      if (ev.target.closest('[data-demo]')) { if (await ask('Load demo data?', 'This replaces everything on this device with sample entries. Back up first if you need your data.', 'Load demo', true)) { swapState(S.demoState()); closeAllSheets(); ui.tab = null; history.replaceState(null, '', location.pathname); commit('Demo data loaded'); window.scrollTo(0, 0); } }
       if (ev.target.closest('[data-erase]')) { if (await ask('Erase everything?', 'All entries, accounts, snapshots and your passcode are deleted from this device. This can’t be undone.', 'Erase', true)) { S.clearAll(); link = null; LK.saveLink(null); swapState(S.defaultState()); ui.locked = false; ui.tab = null; ui.pushed = false; history.replaceState(null, '', location.pathname); closeAllSheets(); render(); window.scrollTo(0, 0); toast('Erased'); } }
     });
   }
-  openSheet(title, html, { onMount: mount });
+  if (redrawSheet(`set:${page}`, html)) return;
+  openSheet(title, html, { onMount: mount, key: `set:${page}` });
 }
 
 function billSheet() {
   const b = { name: '', amount: 0, method: 'upi', day: new Date().getDate(), accountId: state.accounts[0]?.id, categoryId: 'cat_bills' };
   const sh = openSheet('New recurring bill', `
-    <div class="field" style="margin-top:0"><label class="eyebrow" for="b-name">Name</label><input class="input" id="b-name" placeholder="Rent, Netflix, phone recharge…"></div>
-    <div class="field"><label class="eyebrow" for="b-amt">Amount</label><div class="amount-box"><span class="cur">₹</span><input id="b-amt" class="num" inputmode="decimal" placeholder="0" style="font-size:24px"></div></div>
+    <div class="field"><label class="eyebrow" for="b-name">Name</label><input class="input" id="b-name" placeholder="Rent, Netflix, phone recharge…"></div>
+    <div class="field"><label class="eyebrow" for="b-amt">Amount</label><div class="amount-box"><span class="cur">₹</span><input id="b-amt" class="num" inputmode="decimal" placeholder="0"></div></div>
     <div class="field"><label class="eyebrow" for="b-day">Day of the month</label><input class="input num" id="b-day" type="number" min="1" max="31" value="${b.day}"></div>
     <div class="field"><div class="eyebrow label">Paid via</div><div class="opts">${Object.entries(C.METHODS).map(([v, m]) => `<button class="opt ${v === b.method ? 'on' : ''}" data-m="${v}">${m.label}</button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">Account</div><div class="opts">${state.accounts.map((a, i) => `<button class="opt ${i === 0 ? 'on' : ''}" data-a="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>
-    <p class="faint" style="font-size:12.5px;margin:14px 2px 0">It's added to your ledger on that day each month, starting this month if the day hasn't passed.</p>
+    <p class="hint">It's added to your ledger on that day each month, starting this month if the day hasn't passed.</p>
     <button class="btn accent" data-save-bill style="margin-top:16px">Add bill</button>`);
   sh.addEventListener('click', (ev) => {
     const m = ev.target.closest('[data-m]'), a = ev.target.closest('[data-a]');
@@ -1025,7 +966,7 @@ function billSheet() {
       const t = today(); const thisMonth = C.monthKey(t);
       const startMonth = b.day >= Number(t.slice(8)) ? thisMonth : C.nextMonth(thisMonth);
       state.recurring.push({ ...b, id: S.uid(), lastPosted: null, startMonth });
-      S.save(state); closeSheet(); closeSheet(); settingsPage('money'); toast('Bill added');
+      S.save(state); closeSheet(); settingsPage('money'); render(); toast('Bill added');
     }
   });
 }
@@ -1036,7 +977,7 @@ async function addTag(kind) {
   if (!name) return null;
   const item = { id: S.uid(), name };
   if (kind === 'categories') item.icon = (await prompt1('Pick an emoji', 'Emoji', '🏷️', { ok: 'Done' })) || '•';
-  if (kind === 'people') { const v = await prompt1('UPI ID', 'UPI ID — optional', '', { placeholder: 'name@okaxis', ok: 'Done' }); if (v) item.vpa = v; }
+  if (kind === 'people') { const v = await prompt1('UPI ID', 'UPI ID (optional)', '', { placeholder: 'name@okaxis', ok: 'Done' }); if (v) item.vpa = v; }
   state[kind].push(item); commit(`${name} added`);
   return item;
 }
@@ -1045,7 +986,7 @@ async function renameTag(kind, id) {
   const name = await prompt1('Rename', 'Name', x.name);
   if (name === null) return; // cancelled
   if (name) x.name = name;
-  if (kind === 'people') { const v = await prompt1('UPI ID', 'UPI ID — optional', x.vpa || '', { placeholder: 'name@okaxis' }); if (v !== null) x.vpa = v || undefined; }
+  if (kind === 'people') { const v = await prompt1('UPI ID', 'UPI ID (optional)', x.vpa || '', { placeholder: 'name@okaxis' }); if (v !== null) x.vpa = v || undefined; }
   if (kind === 'categories') { const e = await prompt1('Emoji', 'Emoji', x.icon || ''); if (e) x.icon = e; }
   commit('Saved');
 }
@@ -1104,7 +1045,7 @@ function runHealthRules() {
 }
 function healthCommit(msg) {
   const r = runHealthRules();
-  if (r) msg += ` · ledger ${rs(r.net, { sign: true })}`;
+  if (r) msg += `. Ledger ${rs(r.net, { sign: true })}`;
   commit(msg, r ? (r.net >= 0 ? 'income' : 'delete') : 'success');
 }
 /** Settles days that just finished (on open, on return to the app, and at midnight). */
@@ -1113,8 +1054,8 @@ function settleHealth({ quietRender = false } = {}) {
   if (!state.health.enabled) return;
   S.save(state);
   if (!r) return;
-  S.autoSnapshot(state);
-  if (!quietRender && !sheetStack.length) { ui.fresh = true; render(); }
+  snapSoon();
+  if (!quietRender && !sheetStack.length) { render(); }
   const msg = r.changes.length === 1 ? `${fmtDay(r.changes[0].day)} settled: ${rs(r.net, { sign: true })}` : `${r.changes.length} days settled: ${rs(r.net, { sign: true })}`;
   const coin = balanceSound() || (r.net >= 0 ? 'coinIn' : 'coinOut');
   setTimeout(() => { toast(msg); X.play(coin); }, quietRender ? 800 : 0);
@@ -1169,24 +1110,18 @@ async function pasteSteps(d) {
 }
 
 function rulesList(h) {
-  return `<ul class="rule-list">
-    <li><span class="e">👟</span><div>Walk <b>${nf0.format(h.stepGoal)} steps</b> → <b class="plus">+${rs(h.reward)}</b></div></li>
-    <li><span class="e">🛋️</span><div>Fall short → <b class="minus">−${rs(h.penalty)}</b></div></li>
-    <li><span class="e">🍕</span><div>A cheat meal, or eating <b>${nf0.format(h.overMargin)}+ kcal</b> over your ${kcal(h.calorieGoal)} goal → <b class="minus">−${rs(h.penalty)}</b><br><span class="faint" style="font-size:13px">On a cheat-meal day, steps don't count.</span></div></li>
-    <li><span class="e">🛡️</span><div>Miss steps <i>and</i> overeat? Still just one <b class="minus">−${rs(h.penalty)}</b>.</div></li>
-  </ul>`;
+  const li = (what, amt, cls) => `<li><span>${what}</span><b class="${cls}">${amt}</b></li>`;
+  return `<ul class="rule-list">${li(`Walk ${nf0.format(h.stepGoal)} steps`, `+${rs(h.reward)}`, 'plus')}${li('Fall short', `−${rs(h.penalty)}`, 'minus')}${li(`Eat ${nf0.format(h.overMargin)} kcal over your goal, or a cheat meal`, `−${rs(h.penalty)}`, 'minus')}</ul>
+  <p class="hint">Both on one day still cost one fine. On a cheat-meal day, steps don’t count.</p>`;
 }
 
 function healthIntro() {
-  const h = state.health;
-  return `<div class="section-head" style="margin-top:4px"><h2>Health</h2></div>
-  <section class="card hero">
-    <div class="eyebrow">Steps and food that move your money</div>
-    <p class="muted" style="margin:8px 0 0;font-size:14.5px">Your Apple Watch steps and the food you log here settle into your ledger at the end of every day.</p>
-    ${rulesList(h)}
-    <button class="btn accent" data-act="h-setup" style="margin-top:14px">Set it up</button>
-  </section>
-  <p class="foot-note">Steps arrive from Apple Health through a Shortcut on your iPhone. Setup shows you how.</p>`;
+  return `<section class="card">
+    <div class="head"><div class="eyebrow">How it works</div></div>
+    <p class="muted" style="margin-bottom:8px">Your steps and food move money in your ledger at the end of every day.</p>
+    ${rulesList(state.health)}
+    <button class="btn accent" data-act="h-setup" style="margin-top:16px">Set it up</button>
+  </section>`;
 }
 
 function verdictCard(d, day, rules) {
@@ -1195,7 +1130,7 @@ function verdictCard(d, day, rules) {
   const amts = (x) => `<div class="amts">${x.reward ? `<span class="plus num">+${rs(x.reward)}</span>` : ''}${x.penalty ? `<span class="minus num">−${rs(x.penalty)}</span>` : ''}${!x.reward && !x.penalty ? '<span class="num">₹0</span>' : ''}</div>`;
   const why = v.reasons.length ? `Lost for ${v.reasons.join(' + ')}.` : '';
   let t1, s1, show = true;
-  if (day?.skip) { t1 = 'Skipped'; s1 = 'Nothing counts for this day: no reward, no fine.'; show = false; }
+  if (day?.skip) { t1 = 'Skipped'; s1 = 'No reward and no fine for this day.'; show = false; }
   else if (day?.injury) { t1 = 'Injury day'; s1 = `No money in or out for this day. Your calorie goal is ${nf0.format(rules.injuryCut ?? 500)} kcal lower: ${kcal(v.goal)}.`; show = false; }
   else if (d < h.startDate) { t1 = 'Before your rules started'; s1 = `Rules count from ${fmtDay(h.startDate)}.`; show = false; }
   else if (d === t) {
@@ -1206,7 +1141,7 @@ function verdictCard(d, day, rules) {
     t1 = 'Waiting for the final step count'; show = false;
     s1 = day.stepsFrom === 'whoop' ? `WHOOP has ${nf0.format(day.steps)} steps so far. It settles by itself once WHOOP closes the day.` : day.steps != null ? `Only ${nf0.format(day.steps)} steps were synced, at ${new Date(day.stepsAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}. Sync again or type the day's total to settle it.` : 'Sync from Apple Health or type the steps to settle this day.';
   } else { t1 = 'Settled in your ledger'; s1 = `${why} Change anything here and the ledger updates to match.`; }
-  return `<section class="card verdict"><div class="eyebrow">Money</div><div class="t" style="margin-top:6px">${t1}</div>${show ? amts(v) : ''}<div class="s">${esc(s1.trim())}</div></section>`;
+  return `<section class="card verdict"><div class="t">${t1}</div>${show ? amts(v) : ''}<div class="s">${esc(s1.trim())}</div></section>`;
 }
 
 /** ‹ Today › day switcher, shared by Health and Diet & food. */
@@ -1214,7 +1149,7 @@ function dayNav(d, minDate) {
   const t = lifeToday();
   return `<div class="h-nav">
     <button class="icon-btn" data-act="h-shift" data-n="-1" aria-label="Previous day" ${minDate && d <= minDate ? 'disabled' : ''}>${I.back}</button>
-    <div class="when"><b>${esc(fmtDay(d))}</b><span>${d === t ? 'so far' : C.parseDate(d).toLocaleDateString('en-IN', { weekday: 'long' })}</span></div>
+    <div class="when"><b>${esc(fmtDay(d))}</b><span>${dayLine(d)}</span></div>
     <button class="icon-btn fwd" data-act="h-shift" data-n="1" aria-label="Next day" ${d >= t ? 'disabled' : ''}>${I.back}</button>
   </div>`;
 }
@@ -1222,12 +1157,12 @@ function dayNav(d, minDate) {
 // ---------------------------------------------------------------- dashboard & WHOOP
 const whoopOn = (d) => !!(link?.token && link.since && d >= link.since);
 const settleWhen = () => (link?.token && link.since ? 'once WHOOP says you’re awake' : 'after midnight');
-const linkLine = () => (!link ? 'Get steps from WHOOP by themselves' : !link.token ? 'Needs connecting again' : link.whoop ? 'Connected · steps come from WHOOP' : 'Connected · WHOOP isn’t linked yet');
+const linkLine = () => (!link ? 'Get steps from WHOOP by themselves' : !link.token ? 'Needs connecting again' : link.whoop ? 'Connected, steps come from WHOOP' : 'Connected, but WHOOP isn’t linked yet');
 /** After midnight but before WHOOP says you're awake: says which day you're in. From noon there's a way out, in case WHOOP missed your sleep. */
 function lateNote(d) {
   if (d !== lifeToday() || d === today()) return '';
   const name = (x) => C.parseDate(x).toLocaleDateString('en-IN', { weekday: 'long' });
-  return `<div class="row" style="cursor:default;margin-bottom:12px"><div class="mid"><div class="t">Still ${name(d)}</div><div class="s" style="white-space:normal">Food, steps and training count for ${name(d)} until WHOOP says you’re awake.</div></div>${new Date().getHours() >= 12 ? '<button class="btn sm ghost" data-act="h-newday">I’ve slept</button>' : ''}</div>`;
+  return `<div class="row wrap"><div class="mid"><div class="t">Still ${name(d)}</div><div class="s">Food, steps and training count for ${name(d)} until WHOOP says you’re awake.</div></div>${new Date().getHours() >= 12 ? '<button class="btn sm" data-act="h-newday">I’ve slept</button>' : ''}</div>`;
 }
 let sendTimer = null, sending = false, pulling = false;
 function sendSoon() { if (!link?.token) return; clearTimeout(sendTimer); sendTimer = setTimeout(() => sendNow(), 1500); }
@@ -1270,11 +1205,10 @@ function linkSheet() {
   const time = (ms) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
   if (link?.token) {
     const sh = openSheet('Dashboard & WHOOP', `
-      <p class="lead" style="margin-top:0">${link.whoop ? 'Steps come from WHOOP by themselves, and your day changes when WHOOP says you’re awake.' : 'Your dashboard is connected. Open it and tap Connect WHOOP to get your steps.'}</p>
-      <ul class="rule-list"><li><span class="e">↓</span><div>${link.at ? `Steps last checked ${esc(time(link.at))}` : 'Steps not checked yet'}${link.since ? `<br><span class="faint" style="font-size:13px">WHOOP counts from ${esc(fmtDay(link.since))}. Earlier days stay as they are.</span>` : ''}</div></li>
-      <li><span class="e">↑</span><div>${link.sentAt ? `Food and training last sent ${esc(time(link.sentAt))}` : 'Food and training not sent yet'}</div></li></ul>
+      <p class="lead">${link.whoop ? 'Steps come from WHOOP by themselves, and your day changes when WHOOP says you’re awake.' : 'Your dashboard is connected. Open it and tap Connect WHOOP to get your steps.'}</p>
+      <ul class="rule-list"><li><span>Steps last checked</span><b>${link.at ? esc(time(link.at)) : 'Not yet'}</b></li><li><span>Food and training last sent</span><b>${link.sentAt ? esc(time(link.sentAt)) : 'Not yet'}</b></li>${link.since ? `<li><span>WHOOP counts from</span><b>${esc(fmtDay(link.since))}</b></li>` : ''}</ul>
       ${link.error ? `<p class="faint" style="margin:10px 2px 0">${esc(link.error)}</p>` : ''}
-      <div class="btn-row"><button class="btn ghost" data-off>Disconnect</button><button class="btn accent" data-now>Check now</button></div>`);
+      <div class="btn-row"><button class="btn" data-off>Disconnect</button><button class="btn accent" data-now>Check now</button></div>`);
     sh.addEventListener('click', async (ev) => {
       if (ev.target.closest('[data-now]')) { ev.target.closest('button').disabled = true; await refreshLink(); await sendNow(); closeAllSheets(); render(); if (link?.error || !link?.token) warn(link?.error || 'Connect your dashboard again'); else toast('Up to date'); }
       if (ev.target.closest('[data-off]') && await ask('Disconnect the dashboard?', 'Steps stop coming from WHOOP and your day ends at midnight again. What you already sent stays on your dashboard.', 'Disconnect', true)) { link = null; LK.saveLink(null); closeAllSheets(); render(); toast('Disconnected'); }
@@ -1282,10 +1216,10 @@ function linkSheet() {
     return;
   }
   const sh = openSheet('Dashboard & WHOOP', `
-    <p class="lead" style="margin-top:0">On your dashboard, tap <b>Copy a code for Balance</b>. Then paste it here within 10 minutes.</p>
+    <p class="lead">On your dashboard, tap <b>Copy a code for Balance</b>. Then paste it here within 10 minutes.</p>
     <div class="field"><label class="eyebrow" for="lk-code">Code from your dashboard</label><textarea class="input" id="lk-code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste it here"></textarea></div>
-    <p class="faint" style="font-size:12.5px;margin:10px 2px 0">Balance sends your food, water, weight and training to your dashboard. Your money, people and passcode stay on this device. Connect the device you log food on: only one can be connected at a time.</p>
-    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">Cancel</button><button class="btn accent" data-pair>Connect</button></div>`);
+    <p class="hint">Balance sends your food, water, weight and training to your dashboard. Your money, people and passcode stay on this device. Connect the device you log food on: only one can be connected at a time.</p>
+    <div class="btn-row"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn accent" data-pair>Connect</button></div>`);
   sh.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-pair]'); if (!b) return;
     const got = LK.parsePair($('#lk-code', sh).value, { local: ['localhost', '127.0.0.1'].includes(location.hostname) });
@@ -1304,33 +1238,30 @@ function healthView() {
   const t = lifeToday(), d = healthDay();
   const day = h.days[d] || { steps: null, meals: [] };
   const rules = day.rules || H.rulesFor(h, d);
-  const v = H.verdict(day, rules);
+  const v = H.verdict(day, rules), off = day.skip || day.injury || v.cheatDay;
   const stepPct = v.stepsKnown ? Math.min(1, v.steps / rules.stepGoal) : 0;
-  const waiting = H.waitingDays(h, lifeToday());
+  const waiting = H.waitingDays(h, t);
   const month = H.healthSummary(state, `${C.monthKey(t)}-01`, t);
   const limit = v.goal + rules.overMargin;
+  const from = { whoop: 'From WHOOP', health: 'From Apple Health', typed: 'Typed in' }[day.stepsFrom] || '';
   return `${dayNav(d, h.days[C.addDays(d, -1)] ? null : h.startDate)}${lateNote(d)}
-  ${waiting.length && d === t ? `<button class="row" data-act="h-day" data-d="${waiting[0]}"><div class="ic" style="background:rgba(244,183,64,.14);color:var(--warn)">${I.watch}</div><div class="mid"><div class="t">${waiting.length === 1 ? `${esc(fmtDay(waiting[0]))} needs its steps` : `${waiting.length} days need their steps`}</div><div class="s">They settle once the day's count is in</div></div><span class="chev">${I.chev}</span></button>` : ''}
-
-  <section class="card h-card">
-    <div class="head"><div class="eyebrow">${I.steps} Steps</div><span class="faint" style="font-size:12px">${day.stepsFrom === 'whoop' ? 'from WHOOP' : day.stepsFrom === 'health' ? 'from Apple Health' : day.stepsFrom === 'typed' ? 'typed in' : ''}</span></div>
-    <div class="h-big num">${v.stepsKnown ? nf0.format(v.steps) : '—'}<small>/ ${nf0.format(rules.stepGoal)}</small></div>
-    <div class="meter ${v.stepsMet ? 'good' : stepPct < .5 && d !== t ? 'over' : ''}" style="margin-top:12px"><i style="width:${(stepPct * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${day.skip ? 'Skipped day: steps and food don’t count.' : day.injury ? 'Injury day: steps don’t count, and no money moves in or out.' : v.cheatDay ? `Cheat-meal day: −${rs(rules.penalty)} is already counted, so steps don’t count.` : v.stepsMet ? `Goal hit · <b class="pos">+${rs(rules.reward)}</b>` : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'Not synced yet'}</div>
-    ${day.skip || day.injury || v.cheatDay ? '' : `<div class="h-btns">${whoopOn(d) ? '' : `<button class="btn accent" data-act="h-paste" data-d="${d}">${I.watch} Paste steps</button>`}<button class="btn ghost" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
+  ${waiting.length && d === t ? `<button class="row" data-act="h-day" data-d="${waiting[0]}"><div class="ic">${I.watch}</div><div class="mid"><div class="t">${waiting.length === 1 ? `${esc(fmtDay(waiting[0]))} needs its steps` : `${waiting.length} days need their steps`}</div><div class="s">It settles once the count is in</div></div><span class="chev">${I.chev}</span></button>` : ''}
+  <section class="card">
+    <div class="head"><div class="eyebrow">${I.steps}Steps</div><span>${from}</span></div>
+    <div class="h-big">${v.stepsKnown ? nf0.format(v.steps) : '—'}<small>of ${nf0.format(rules.stepGoal)}</small></div>
+    <div class="meter ${v.stepsMet ? 'good' : ''}" style="--c:var(--steps)"><i style="width:${(stepPct * 100).toFixed(1)}%"></i></div>
+    <div class="foot">${off ? 'Steps don’t count today'.replace('today', d === t ? 'today' : 'this day') : v.stepsMet ? 'Goal reached' : v.stepsKnown ? `${nf0.format(rules.stepGoal - v.steps)} to go` : 'No count yet'}</div>
+    ${off ? '' : `<div class="h-btns">${whoopOn(d) ? '' : `<button class="btn accent" data-act="h-paste" data-d="${d}">Paste steps</button>`}<button class="btn" data-act="h-steps" data-d="${d}">Type steps</button></div>`}
   </section>
-
-  <button class="row" data-act="open-app" data-app="food" data-day="${d}" style="margin-top:12px"><div class="ic">${I.food}</div>
-    <div class="mid"><div class="t">${kcal(v.kcal)} eaten${v.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${v.overate ? `Over the ${kcal(limit)} limit · −${rs(rules.penalty)}` : `Limit ${kcal(limit)}`}</div></div><span class="chev">${I.chev}</span></button>
-
+  <button class="row" data-act="open-app" data-app="food" data-day="${d}"><div class="ic">${I.food}</div>
+    <div class="mid"><div class="t">${kcal(v.kcal)} eaten${v.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${v.overate ? `Over the ${kcal(limit)} limit` : `Limit ${kcal(limit)}`}</div></div><span class="chev">${I.chev}</span></button>
   ${verdictCard(d, day, rules)}
-  ${d >= h.startDate ? `<div class="h-btns day-opts"><button class="btn ghost ${day.injury ? 'on' : ''}" data-act="h-injury" data-d="${d}">${day.injury ? 'Not injured' : '🩹 Injured'}</button><button class="btn ghost" data-act="h-skip" data-d="${d}">${day.skip ? 'Count this day again' : 'Skip this day'}</button></div><p class="faint skip-note">${day.skip ? 'Skipped: steps and food don’t count, and no money moves.' : day.injury ? `Injury day: no money in or out, and the calorie goal is ${nf0.format(rules.injuryCut ?? 500)} kcal lower.` : `Injured? No money in or out that day, and the calorie goal drops ${nf0.format(rules.injuryCut ?? 500)} kcal. Skip takes the day out completely.`}</p>` : ''}
-
-  <div class="eyebrow" style="margin:18px 4px 0">This month</div>
-  <div class="stats" style="margin-top:8px">
+  ${d >= h.startDate ? `<div class="h-btns"><button class="btn" data-act="h-injury" data-d="${d}">${day.injury ? 'Not injured' : `${I.plaster}Injured`}</button><button class="btn" data-act="h-skip" data-d="${d}">${day.skip ? 'Count this day' : 'Skip this day'}</button></div>` : ''}
+  <div class="section-head"><h2>This month</h2></div>
+  <div class="stats">
     <div class="stat"><div class="eyebrow">Earned</div><div class="v pos">${money(month.earned)}</div></div>
     <div class="stat"><div class="eyebrow">Lost</div><div class="v neg">${money(month.lost)}</div></div>
-    <div class="stat"><div class="eyebrow">Good days</div><div class="v">${month.good}/${month.good + month.bad}</div></div>
+    <div class="stat"><div class="eyebrow">Good days</div><div class="v">${month.good} of ${month.good + month.bad}</div></div>
   </div>`;
 }
 
@@ -1344,27 +1275,25 @@ function daysView() {
   const histRow = (x) => {
     const r = h.days[x] || {}; const rr = r.rules || H.rulesFor(h, x); const vv = H.verdict(r, rr);
     const done = H.stepsFinal(x, r, rr.stepGoal);
-    return `<button class="row" data-act="h-day" data-d="${x}"><div class="ic ${r.skip || r.injury ? '' : done ? (vv.net >= 0 ? 'in' : 'out') : ''}">${r.skip ? '–' : r.injury ? '🩹' : done ? (vv.penalty ? '✕' : '✓') : '…'}</div>
-      <div class="mid"><div class="t">${esc(fmtDay(x))}</div><div class="s">${vv.stepsKnown ? nf0.format(vv.steps) : '—'} steps · ${kcal(vv.kcal)}${vv.cheat ? ' · cheat meal' : ''}${r.skip ? ' · skipped' : ''}${r.injury ? ' · injury' : ''}</div></div>
-      <div class="amt ${done && vv.net > 0 ? 'in' : ''}">${done ? money(vv.net, { sign: true }) : '<span class="tag warn">sync</span>'}</div></button>`;
+    const word = r.skip ? 'Skipped' : r.injury ? 'Injury day' : [vv.stepsKnown ? `${nf0.format(vv.steps)} steps` : 'No steps yet', kcal(vv.kcal), vv.cheat ? 'cheat meal' : ''].filter(Boolean).join(', ');
+    return `<button class="row" data-act="h-day" data-d="${x}"><div class="ic t-st ${r.skip ? '' : r.injury ? 'injury' : done ? (vv.penalty ? 'absent' : 'present') : ''}">${r.skip ? I.minus : r.injury ? I.plaster : done ? (vv.penalty ? I.x : I.check) : I.watch}</div>
+      <div class="mid"><div class="t">${esc(fmtDay(x))}</div><div class="s">${word}</div></div>
+      <div class="amt ${done && vv.net > 0 ? 'in' : ''}">${done ? money(vv.net, { sign: true }) : '<span class="tag warn">Add steps</span>'}</div></button>`;
   };
-  return `<div class="section-head" style="margin-top:4px"><h2>Since ${esc(fmtDay(h.startDate))}</h2></div>
+  return `<div class="section-head first"><h2>Since ${esc(fmtDay(h.startDate))}</h2></div>
   <div class="stats">
     <div class="stat"><div class="eyebrow">Earned</div><div class="v pos">${money(all.earned)}</div></div>
     <div class="stat"><div class="eyebrow">Lost</div><div class="v neg">${money(all.lost)}</div></div>
     <div class="stat"><div class="eyebrow">Net</div><div class="v ${all.net < 0 ? 'neg' : 'pos'}">${money(all.net, { sign: true })}</div></div>
   </div>
-  ${hist.length ? `<div class="section-head"><h2>Past days</h2></div><div class="list">${hist.map(histRow).join('')}</div>` : `<div class="empty"><b>No finished days yet</b>Today settles ${settleWhen()}.</div>`}`;
+  ${hist.length ? `<div class="section-head"><h2>Past days</h2></div><div class="list flat">${hist.map(histRow).join('')}</div>` : `<div class="empty"><b>No finished days yet</b>Today settles ${settleWhen()}.</div>`}`;
 }
 
 function rulesView() {
   const h = state.health;
   const row = (act, icon, t, s) => `<button class="row wrap" data-act="${act}"><div class="ic">${I[icon]}</div><div class="mid"><div class="t">${t}</div><div class="s">${s}</div></div><span class="chev">${I.chev}</span></button>`;
-  return `<div class="section-head" style="margin-top:4px"><h2>Setup</h2></div>
-  ${h.enabled ? `<section class="card">${rulesList(h)}</section>` : ''}
-  <div class="list" style="margin-top:12px">${row('h-link', 'steps', 'Dashboard & WHOOP', linkLine())}
-  ${row('h-connect', 'watch', 'Connect Apple Watch', 'Send your steps from Apple Health with a Shortcut')}
-  ${row(h.enabled ? 'h-rules' : 'h-setup', 'rupee', 'Goals & money', h.enabled ? `${nf0.format(h.stepGoal)} steps · ${kcal(h.calorieGoal)} · +${rs(h.reward)} / −${rs(h.penalty)}` : 'Off. Turn the rules on')}</div>`;
+  return `${h.enabled ? `<section class="card"><div class="head"><div class="eyebrow">Your rules</div><button class="link" data-act="h-rules">Change</button></div>${rulesList(h)}</section>` : ''}
+  <div class="list">${h.enabled ? '' : row('h-setup', 'rupee', 'Goals & money', 'Off. Turn the rules on')}${row('h-link', 'steps', 'Dashboard & WHOOP', linkLine())}${link?.whoop ? '' : row('h-connect', 'watch', 'Connect Apple Watch', 'Send your steps with a Shortcut')}</div>`;
 }
 
 // ---------------------------------------------------------------- Diet & food app
@@ -1375,51 +1304,47 @@ function foodView() {
   const rules = day.rules || H.rulesFor(h, d);
   const v = H.verdict(day, rules);
   const limit = v.goal + rules.overMargin;
-  const kcalPct = limit ? Math.min(1, v.kcal / limit) : 0;
   const meals = (day.meals || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
   return `${dayNav(d, C.addDays(t, -90))}${lateNote(d)}
-  ${!h.profile ? `<section class="card install" style="margin-bottom:12px"><div class="ic-lock">${I.scale}</div><div><div class="t">Set your body & goal</div><div class="s">Get your calorie, protein, carbs and fat targets.</div></div><button class="btn sm accent" data-act="h-body" style="margin-left:auto">Set</button></section>` : ''}
-  ${foodCard(d, day, rules, v, limit, kcalPct, meals)}
-  ${d === t ? forecastCard() : ''}
-  ${waterCard(d)}`;
+  ${!h.profile ? '<section class="card nudge"><div><div class="t">Set your body & goal</div><div class="s">For calorie, protein, carb and fat targets</div></div><button class="btn sm accent" data-act="h-body">Set</button></section>' : ''}
+  ${foodCard(d, day, rules, v, limit, meals)}
+  ${waterCard(d)}
+  ${d === t ? forecastCard() : ''}`;
 }
 
 function mealsView() {
-  const h = state.health;
-  const src = { scanned: 'Scanned', label: 'From a label', hand: 'Added by hand' };
-  return `<div class="section-head" style="margin-top:4px"><h2>Your meals</h2><button class="link" data-act="h-new-meal">+ New meal</button></div>
-  ${h.recipes.length ? `<div class="list">${h.recipes.map((r) => { const f = recipeFood(r); return `<div class="row" style="cursor:default"><div class="ic">🥘</div><div class="mid"><div class="t">${esc(r.name)}</div><div class="s">${kcal(f.n.kcal)} a serving · ${r.items.length} item${r.items.length === 1 ? '' : 's'}</div></div><button class="btn sm ghost" data-act="h-edit-meal" data-id="${r.id}">Edit</button><button class="btn sm accent" data-act="h-log-meal" data-id="${r.id}">Log</button></div>`; }).join('')}</div>`
-    : '<div class="empty"><b>No meals yet</b>Build a dish you make often, like fried rice, from its ingredients. Then log it in one tap.</div>'}
-  <div class="section-head"><h2>Your foods</h2><span class="faint" style="font-size:12.5px">${h.foods.length}</span></div>
-  ${h.foods.length ? `<div class="list">${h.foods.slice().reverse().map((f) => `<div class="row" style="cursor:default"><div class="ic">${f.source === 'scanned' ? '▥' : f.source === 'label' ? '📷' : '✎'}</div><div class="mid"><div class="t">${dietMark(f.diet)}${esc(f.name)}</div><div class="s">${esc([f.brand, src[f.source], `${f.n.kcal} kcal per ${f.serving.label}`].filter(Boolean).join(' · '))}</div></div><button class="btn sm ghost" data-act="h-log-food" data-id="${f.id}">Log</button><button class="btn sm danger" data-act="h-del-food" data-id="${f.id}" aria-label="Delete">${I.trash}</button></div>`).join('')}</div>`
-    : '<div class="empty"><b>Nothing scanned yet</b>Barcodes you scan and labels you read are kept here.</div>'}
-  <div class="h-btns" style="margin-top:16px"><button class="btn ghost" data-act="h-food">${I.search} Browse ${F.FOODS.length} built-in foods</button></div>`;
+  const h = state.health, src = { scanned: 'Scanned', label: 'From a label', hand: 'Added by hand' };
+  return `<div class="section-head first"><h2>Your meals</h2><button class="link" data-act="h-new-meal">New meal</button></div>
+  ${h.recipes.length ? `<div class="list">${h.recipes.map((r) => `<div class="row"><div class="mid"><div class="t">${esc(r.name)}</div><div class="s">${kcal(recipeFood(r).n.kcal)} a serving</div></div><button class="btn sm" data-act="h-edit-meal" data-id="${r.id}">Edit</button><button class="btn sm accent" data-act="h-log-meal" data-id="${r.id}">Log</button></div>`).join('')}</div>`
+    : '<div class="empty"><b>No meals yet</b>Build a dish you make often from its ingredients, then log it in one tap.</div>'}
+  <div class="section-head"><h2>Your foods</h2></div>
+  ${h.foods.length ? `<div class="list">${h.foods.slice().reverse().map((f) => `<div class="row"><div class="mid"><div class="t">${dietMark(f.diet)}${esc(f.name)}</div><div class="s">${esc([f.brand || src[f.source], `${f.n.kcal} kcal per ${f.serving.label}`].filter(Boolean).join(', '))}</div></div><button class="btn sm danger" data-act="h-del-food" data-id="${f.id}" aria-label="Delete ${esc(f.name)}">${I.trash}</button><button class="btn sm accent" data-act="h-log-food" data-id="${f.id}">Log</button></div>`).join('')}</div>`
+    : '<div class="empty"><b>Nothing here yet</b>Foods you scan, read from a label or add by hand are kept here.</div>'}`;
 }
 
 function bodyView() {
-  const h = state.health; const p = h.profile; const tg = TG();
-  if (!p) return `${progressCard()}${energyCard()}<section class="card hero" style="margin-top:12px"><div class="eyebrow">Body & goal</div><p class="muted" style="margin:8px 0 14px;font-size:14.5px">Tell Balance your age, height, weight and goal. It works out your calories, protein, carbs, fat and water, and your calorie target becomes the limit for the overeating rule.</p><button class="btn accent" data-act="h-body">Set it up</button></section>${weightCard()}`;
-  const b = N.bmi(p); const bl = N.bmiLabel(b, p.age);
+  const h = state.health, p = h.profile, tg = TG();
+  if (!p) return `${progressCard()}<section class="card"><div class="head"><div class="eyebrow">Body & goal</div></div><p class="muted">Your age, height, weight and goal set your calories, protein, carbs, fat and water.</p><button class="btn accent" data-act="h-body" style="margin-top:14px">Set it up</button></section>${energyCard()}`;
+  const b = N.bmi(p), bl = N.bmiLabel(b, p.age), warns = tg.notes.filter((n) => n.warn), rest = tg.notes.filter((n) => !n.warn);
+  const cell = (l, v) => `<div><span>${l}</span><b class="num">${v}</b></div>`;
   return `${progressCard()}${energyCard()}${planCard()}
-  <section class="card hero" style="margin-top:12px">
-    <div class="kc-row"><div><div class="eyebrow">${h.plan?.apply ? 'Daily target from your body' : 'Daily target'}</div><div class="h-big num">${nf0.format(tg.target)}<small>kcal</small></div></div><div class="eaten"><span class="eyebrow">Maintenance</span><b class="num">${nf0.format(tg.maintenance)}</b></div></div>
-    <div class="tg-grid"><div><span>Protein</span><b class="num">${tg.protein} g</b></div><div><span>Carbs</span><b class="num">${tg.carbs} g</b></div><div><span>Fat</span><b class="num">${tg.fat} g</b></div><div><span>Fibre</span><b class="num">${tg.fibre} g</b></div><div><span>Sugar max</span><b class="num">${tg.sugarMax} g</b></div><div><span>Water</span><b class="num">${tg.water} L</b></div></div>
-    <div class="divider"></div>
-    <div class="s faint" style="font-size:13px">${p.age} yrs · ${p.heightCm} cm · ${p.weightKg} kg${p.bodyFat ? ` · ${p.bodyFat}% fat` : ''} · BMI ${b}${bl ? ` (${bl})` : ''} · ${esc(N.GOALS[p.goal])}${p.goal !== 'maintain' ? ` ${tg.pace} kg/wk${tg.pace < p.pace ? ' (capped)' : ''}` : ''}</div>
-    ${h.plan?.apply ? `<p class="faint" style="font-size:12.5px;margin:8px 0 0">Your calorie goal follows your weight plan: ${kcal(h.calorieGoal)}.</p>` : h.calorieGoal !== tg.target ? `<p class="faint" style="font-size:12.5px;margin:8px 0 0">Your calorie goal is set by hand to ${kcal(h.calorieGoal)} in Health → Setup.</p>` : ''}
-    <button class="btn ghost" data-act="h-body" style="margin-top:14px">${I.edit} Change body & goal</button>
-  </section>
-  ${weightCard()}
-  <div class="notes" style="margin-top:14px">${tg.notes.map((n) => `<div class="note ${n.warn ? 'warn' : ''}"><b>${esc(n.t)}</b><span>${esc(n.s)}</span></div>`).join('')}</div>`;
+  <section class="card">
+    <div class="head"><div class="eyebrow">Daily targets</div><button class="link" data-act="h-body">Change</button></div>
+    <div class="kc-row"><div class="h-big">${nf0.format(h.calorieGoal)}<small>kcal</small></div><div class="eaten"><span class="eyebrow">Maintenance</span><b class="num">${nf0.format(tg.maintenance)}</b></div></div>
+    <div class="foot">${h.plan?.apply ? 'Set by your weight plan' : h.calorieGoal !== tg.target ? `Set by hand. Your body & goal suggest ${nf0.format(tg.target)}` : `To ${esc(N.GOALS[p.goal].toLowerCase())}${p.goal !== 'maintain' ? ` ${tg.pace} kg a week` : ''}`}</div>
+    <div class="tg-grid">${cell('Protein', `${tg.protein} g`)}${cell('Carbs', `${tg.carbs} g`)}${cell('Fat', `${tg.fat} g`)}${cell('Fibre', `${tg.fibre} g`)}${cell('Sugar max', `${tg.sugarMax} g`)}${cell('Water', `${tg.water} L`)}</div>
+    ${warns.length ? notesHtml(warns) : ''}
+    <details style="margin-top:8px"><summary>How these were worked out</summary>${notesHtml([{ t: `BMI ${b}${bl ? `, ${bl}` : ''}`, s: `${p.age} years, ${p.heightCm} cm, ${p.weightKg} kg${p.bodyFat ? `, ${p.bodyFat}% fat` : ''}` }, ...rest])}</details>
+  </section>`;
 }
 
 function rulesSheet(first = false) {
   const h = state.health;
   let planReleased = false;
   const r = { ...h, accountId: h.accountId || state.accounts[0]?.id };
-  const num = (id, label, val, hint, suffix = '') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box">${suffix === '₹' ? '<span class="cur">₹</span>' : ''}<input id="${id}" class="num" inputmode="numeric" value="${val}" style="font-size:24px">${suffix && suffix !== '₹' ? `<span class="faint" style="font-size:15px;padding-right:6px">${suffix}</span>` : ''}</div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
+  const num = (id, label, val, hint, suffix = '') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box">${suffix === '₹' ? '<span class="cur">₹</span>' : ''}<input id="${id}" class="num" inputmode="numeric" value="${val}">${suffix && suffix !== '₹' ? `<span class="unit">${suffix}</span>` : ''}</div>${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
   const body = () => `
-    ${first ? `<p class="lead" style="margin-top:0">Your calorie goal comes from your body & goal. The rest is set the way you described, and you can change any of it.</p>` : ''}
+    ${first ? `<p class="lead">Your calorie goal comes from your body & goal. The rest is set the way you described, and you can change any of it.</p>` : ''}
     ${num('r-kcal', 'Daily calorie goal', r.calorieGoal, h.plan?.apply ? 'Your weight plan sets this. Changing it here turns that off.' : TG() ? `Your target from Body & goal is ${nf0.format(TG().target)} kcal. Change it here to set your own.` : '', 'kcal')}
     ${num('r-margin', 'Overeating starts at', r.overMargin, 'Calories over your goal that cost the penalty. A cheat meal always does.', 'kcal over')}
     ${num('r-steps', 'Daily step goal', r.stepGoal, '', 'steps')}
@@ -1427,17 +1352,17 @@ function rulesSheet(first = false) {
       <div>${num('r-reward', 'Reward', r.reward / 100, '', '₹')}</div>
       <div>${num('r-penalty', 'Penalty', r.penalty / 100, '', '₹')}</div>
     </div>
-    <div class="field"><div class="eyebrow label">Money moves in</div><div class="opts">${[['upi', 'Bank · UPI'], ['cash', 'Cash']].map(([v, l]) => `<button class="opt ${r.method === v ? 'on' : ''}" data-rm="${v}">${l}</button>`).join('')}</div></div>
+    <div class="field"><div class="eyebrow label">Money moves in</div><div class="opts">${[['upi', 'Bank (UPI)'], ['cash', 'Cash']].map(([v, l]) => `<button class="opt ${r.method === v ? 'on' : ''}" data-rm="${v}">${l}</button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">Account</div><div class="opts">${state.accounts.map((a) => `<button class="opt ${r.accountId === a.id ? 'on' : ''}" data-ra="${a.id}">${esc(a.name)}</button>`).join('')}</div></div>
-    <p class="faint" style="font-size:12.5px;margin:14px 2px 0">${first ? `Rules start today. Each day settles into your ledger ${settleWhen()}.` : 'Changes count from today. Days already settled keep the rules they had.'}</p>
-    <div class="btn-row">${!first ? `<button class="btn ghost" data-off style="flex:0 0 auto;width:auto;padding:16px 18px">Turn off</button>` : ''}<button class="btn accent" data-save-rules>${first ? 'Start' : 'Save'}</button></div>`;
+    <p class="hint">${first ? `Rules start today. Each day settles into your ledger ${settleWhen()}.` : 'Changes count from today. Days already settled keep the rules they had.'}</p>
+    <div class="btn-row">${!first ? `<button class="btn fit" data-off>Turn off</button>` : ''}<button class="btn accent" data-save-rules>${first ? 'Start' : 'Save'}</button></div>`;
   const sh = openSheet(first ? 'Set up Health' : 'Goals & money', body());
   const el = $('.sheet-body', sh);
   const int = (id) => Math.round(Number(($(id, sh).value || '').replace(/[,₹\s]/g, '')));
   const pull = () => { r.calorieGoal = int('#r-kcal'); r.overMargin = int('#r-margin'); r.stepGoal = int('#r-steps'); r.reward = C.toPaise(int('#r-reward')); r.penalty = C.toPaise(int('#r-penalty')); };
   sh.addEventListener('click', async (ev) => {
     const m = ev.target.closest('[data-rm]'), a = ev.target.closest('[data-ra]');
-    if (m || a) { pull(); if (m) r.method = m.dataset.rm; if (a) r.accountId = a.dataset.ra; el.innerHTML = body(); return; }
+    if (m || a) { pull(); if (m) r.method = m.dataset.rm; if (a) r.accountId = a.dataset.ra; setHTML(el, body()); return; }
     if (ev.target.closest('[data-off]')) {
       if (await ask('Turn off Health?', 'Days stop settling. Money already added or taken stays in your ledger, and your step and food log is kept.', 'Turn off', true)) { h.enabled = false; closeAllSheets(); commit('Health rules off'); }
       return;
@@ -1462,16 +1387,15 @@ function rulesSheet(first = false) {
 function stepsSheet(d, { note = '', value } = {}) {
   if (dayLockMsg(d)) return warn(dayLockMsg(d));
   const r = state.health.days[d];
-  const sh = openSheet(`Steps · ${fmtDay(d)}`, `
-    ${note ? `<p class="lead" style="margin-top:0">${esc(note)}</p>` : ''}
-    <div class="field" style="margin-top:0"><label class="eyebrow" for="st-n">Steps on ${esc(fmtDay(d))}</label><input class="input num" id="st-n" inputmode="numeric" placeholder="${nf0.format(state.health.stepGoal)}" value="${value ?? r?.steps ?? ''}" style="font-size:22px"></div>
-    <div class="field"><label class="eyebrow" for="st-paste">Or paste what the shortcut copied <span class="faint">optional</span></label><textarea class="input" id="st-paste" placeholder="2026-11-10=12034"></textarea></div>
-    <p class="faint" style="font-size:12.5px;margin:10px 2px 0">The day's total is in the Fitness app on your iPhone (Activity → Steps), or Health → Steps.</p>
-    <div class="btn-row"><button class="btn ghost" data-act="close-sheet">Cancel</button><button class="btn accent" data-st-save>Save steps</button></div>`);
+  const sh = openSheet(d === lifeToday() ? 'Steps today' : `Steps on ${fmtDay(d)}`, `
+    ${note ? `<p class="lead">${esc(note)}</p>` : ''}
+    <div class="field"><input class="input num" id="st-n" aria-label="Steps" inputmode="numeric" placeholder="${nf0.format(state.health.stepGoal)}" value="${value ?? r?.steps ?? ''}" style="font-size:22px"></div>
+    ${link?.whoop ? '' : '<div class="field"><label class="eyebrow" for="st-paste">Or paste what the shortcut copied</label><textarea class="input" id="st-paste" placeholder="2026-11-10=12034"></textarea></div>'}
+    <div class="btn-row"><button class="btn" data-act="close-sheet">Cancel</button><button class="btn accent" data-st-save>Save steps</button></div>`);
   if (FINE) setTimeout(() => $('#st-n', sh)?.focus(), 300);
   sh.addEventListener('click', (ev) => {
     if (!ev.target.closest('[data-st-save]')) return;
-    const pasted = $('#st-paste', sh).value.trim();
+    const pasted = $('#st-paste', sh)?.value.trim();
     if (pasted) {
       const got = H.parseSteps(pasted, d);
       if (!Object.keys(got).length) return warn('Couldn’t find a step count in that text');
@@ -1490,14 +1414,14 @@ function foodSheet(d, meal) {
   const rules = h.days[d]?.rules || H.rulesFor(h, d);
   const before = H.caloriesOf(h.days[d]) - (meal ? Number(meal.kcal) || 0 : 0);
   const sh = openSheet(meal ? 'Edit food' : 'Quick add', `
-    ${freq.length ? `<div class="eyebrow label" style="margin-top:0">Again?</div><div class="opts" style="flex-wrap:wrap">${freq.map((f, i) => `<button class="opt" data-ff="${i}">${esc(f.name)} · ${nf0.format(f.kcal)}</button>`).join('')}</div>` : ''}
+    ${freq.length ? `<div class="eyebrow label" style="margin-top:0">Again?</div><div class="opts" style="flex-wrap:wrap">${freq.map((f, i) => `<button class="opt" data-ff="${i}">${esc(f.name)}, ${nf0.format(f.kcal)}</button>`).join('')}</div>` : ''}
     <div class="field" ${freq.length ? '' : 'style="margin-top:0"'}><label class="eyebrow" for="fd-name">What did you eat?</label><input class="input" id="fd-name" value="${esc(m.name)}" placeholder="Dal rice, 2 rotis, chai…" autocomplete="off"></div>
-    <div class="field"><label class="eyebrow" for="fd-kcal">Calories</label><div class="amount-box"><input id="fd-kcal" class="num" inputmode="numeric" placeholder="0" value="${m.kcal}" style="font-size:26px"><span class="faint" style="font-size:15px;padding-right:6px">kcal</span></div>
-      <p class="faint" id="fd-left" style="font-size:12.5px;margin:6px 2px 0"></p></div>
+    <div class="field"><label class="eyebrow" for="fd-kcal">Calories</label><div class="amount-box"><input id="fd-kcal" class="num" inputmode="numeric" placeholder="0" value="${m.kcal}"><span class="unit">kcal</span></div>
+      <p class="hint" id="fd-left"></p></div>
     <div class="nf-grid three">${[['p', 'Protein'], ['c', 'Carbs'], ['f', 'Fat']].map(([k, l]) => `<div><label class="eyebrow" for="fd-${k}">${l} <span class="faint">g</span></label><input class="input num" id="fd-${k}" inputmode="decimal" placeholder="—" value="${m[k] ?? ''}" style="margin-top:6px"></div>`).join('')}</div>
     <div class="field"><label class="eyebrow" for="fd-time">Time</label><input class="input num" type="time" id="fd-time" value="${m.time || ''}"></div>
-    <div class="check ${m.cheat ? 'on' : ''}" data-cheat style="margin-top:18px"><span class="box">${m.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day, whatever the calories: −${rs(rules.penalty)} (only once a day), and that day's steps don't count.</div></div></div>
-    <div class="btn-row">${meal ? `<button class="btn danger" data-fd-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-fd-save>${meal ? 'Save' : 'Add food'}</button></div>`);
+    <div class="check ${m.cheat ? 'on' : ''}" data-cheat style="margin-top:18px"><span class="box">${m.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">−${rs(rules.penalty)}, whatever the calories. Steps don’t count that day.</div></div></div>
+    <div class="btn-row stick">${meal ? `<button class="btn danger fit" data-fd-del aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-fd-save>${meal ? 'Save' : 'Add food'}</button></div>`);
   const left = () => {
     const k = Math.round(Number(($('#fd-kcal', sh).value || '0').replace(/,/g, ''))) || 0;
     const total = before + k, lim = H.goalOf(h.days[d], rules) + rules.overMargin;
@@ -1528,15 +1452,15 @@ function foodSheet(d, meal) {
     if (meal) Object.assign(rec.meals.find((x) => x.id === meal.id), m);
     else rec.meals.push({ ...m, id: S.uid() });
     closeAllSheets();
-    healthCommit(meal ? 'Saved' : `${m.name} · ${kcal(m.kcal)} added`);
+    healthCommit(meal ? 'Saved' : `${m.name} added, ${kcal(m.kcal)}`);
   });
 }
 
 function connectSheet() {
   const site = location.origin + location.pathname;
   openSheet('Connect Apple Watch', `
-    <p class="lead" style="margin-top:0">Websites can't read Apple Health directly, so a Shortcut on your iPhone does it. Your Watch syncs steps to the iPhone's Health app. The Shortcut reads them and copies them, and Balance pastes them in.</p>
-    <div class="eyebrow label">1 · Make the shortcut (once)</div>
+    <p class="lead">A Shortcut on your iPhone copies the day’s steps from Health, and you paste them here.</p>
+    <div class="eyebrow label">1. Make the shortcut (once)</div>
     <ol class="steps-guide">
       <li>Open <b>Shortcuts</b> → <b>+</b>. Name it <b>Balance steps</b>. (Already made one called Ledger steps? It works as it is.)</li>
       <li>Add <b>Find Health Samples</b>: Type <b>Steps</b>, Start Date <b>is today</b>. Tap it and set <b>Group By: Day</b>.</li>
@@ -1546,18 +1470,18 @@ function connectSheet() {
       <li>Add <b>Copy to Clipboard</b> (the Text), then <b>Show Notification</b> “Steps ready for Balance”.</li>
       <li>Run it once and tap <b>Allow</b> when it asks for Health access.</li>
     </ol>
-    <div class="eyebrow label" style="margin-top:20px">2 · Run it at 11:59 PM every day</div>
+    <div class="eyebrow label" style="margin-top:20px">2. Run it at 11:59 PM every day</div>
     <ol class="steps-guide">
       <li>Shortcuts → <b>Automation</b> → <b>+</b> → <b>Time of Day</b> → <b>11:59 PM</b>, <b>Daily</b>.</li>
       <li>Choose <b>Run Immediately</b>, then pick your steps shortcut.</li>
     </ol>
-    <div class="eyebrow label" style="margin-top:20px">3 · Paste it in</div>
+    <div class="eyebrow label" style="margin-top:20px">3. Paste it in</div>
     <ol class="steps-guide">
       <li>Open Balance → <b>Health</b> → <b>Paste steps</b>, and tap <b>Paste</b> when iPhone asks. That day settles straight away.</li>
       <li>Missed it? Run the shortcut by hand the next morning, but change its Start Date to <b>yesterday</b> and its date to yesterday too. Or just type the steps.</li>
     </ol>
-    <p class="faint" style="font-size:12.5px;margin:16px 2px 0">iPhone hides Health data while the phone is locked, so the 11:59 PM run can fail if your phone is locked. If it does, Balance simply waits. It never fines a day without a final count. A count taken before 11:30 PM only counts if it already hits your goal.</p>
-    <p class="faint" style="font-size:12.5px;margin:10px 2px 0">On Android or a computer, a link works too: <span class="code-line">${esc(site)}#steps=2026-11-10=12034</span></p>
+    <p class="hint">iPhone hides Health data while the phone is locked, so the 11:59 PM run can fail if your phone is locked. If it does, Balance simply waits. It never fines a day without a final count. A count taken before 11:30 PM only counts if it already hits your goal.</p>
+    <p class="hint">On Android or a computer, a link works too: <span class="code-line">${esc(site)}#steps=2026-11-10=12034</span></p>
     <div class="btn-row"><button class="btn accent" data-act="close-sheet">Done</button></div>`);
 }
 
@@ -1575,7 +1499,7 @@ document.addEventListener('click', (ev) => {
       toast(`${C.parseDate(today()).toLocaleDateString('en-IN', { weekday: 'long' })} started`, { label: 'Undo', run: () => { delete link.woke; LK.saveLink(link); catchUp(); render(); } });
       break;
     }
-    case 'h-shift': { const n = C.addDays(healthDay(), Number(el.dataset.n)); ui.hday = n >= lifeToday() ? null : n; ui.fresh = false; render(); break; }
+    case 'h-shift': { const n = C.addDays(healthDay(), Number(el.dataset.n)); ui.hday = n >= lifeToday() ? null : n; render(); break; }
     case 'h-day': openHealthDay(d); break;
     case 'h-paste': pasteSteps(d); break;
     case 'h-steps': stepsSheet(d); break;
@@ -1587,7 +1511,7 @@ document.addEventListener('click', (ev) => {
         on ? 'Injury day' : 'Count it', false).then((yes) => {
         if (!yes) return;
         const rec = dayRec(d); if (on) { rec.injury = true; delete rec.skip; } else delete rec.injury;
-        healthCommit(on ? `${fmtDay(d)}: injury day · goal ${kcal(Math.max(0, r0.calorieGoal - cut))}` : `${fmtDay(d)} counts again`);
+        healthCommit(on ? `${fmtDay(d)}: injury day, goal ${kcal(Math.max(0, r0.calorieGoal - cut))}` : `${fmtDay(d)} counts again`);
       });
       break;
     }
@@ -1602,7 +1526,6 @@ document.addEventListener('click', (ev) => {
       });
       break;
     }
-    case 'h-food': pickFood({ day: d }); break;
     case 'h-meal': { const m = state.health.days[d]?.meals.find((x) => x.id === el.dataset.id); const fd = m?.ref && anyFood(m.ref); if (fd) amountSheet(fd, { day: d, existing: m }); else if (m) foodSheet(d, m); break; }
   }
 });
@@ -1644,49 +1567,36 @@ function loggedFoods() {
   return { recent: all.sort((a, b) => a.order - b.order).slice(0, 8).map(toFood), most: all.slice().sort((a, b) => b.count - a.count).filter((r) => r.count > 1).slice(0, 8).map(toFood) };
 }
 
-function macroBars(t, tg, { compact = false } = {}) {
-  const bar = (label, v, goal, cls) => `<div class="mac ${cls}"><div class="top"><span>${label}</span><b class="num">${g1(v)}<small> / ${goal}g</small></b></div><div class="track"><i style="width:${goal ? Math.min(100, (v / goal) * 100).toFixed(1) : 0}%"></i></div></div>`;
-  if (!tg) return '';
-  return `<div class="macs ${compact ? 'compact' : ''}">${bar('Protein', t.p, tg.protein, 'pro')}${bar('Carbs', t.c, tg.carbs, 'carb')}${bar('Fat', t.f, tg.fat, 'fat')}</div>`;
+function macroBars(t, tg) {
+  const bar = (label, v, goal, cls) => `<div class="mac ${cls}"><span>${label}</span><b class="num">${Math.round(v || 0)}<small> / ${goal} g</small></b><div class="track"><i style="width:${goal ? Math.min(100, (v / goal) * 100).toFixed(1) : 0}%"></i></div></div>`;
+  return tg ? `<div class="macs">${bar('Protein', t.p, tg.protein, 'pro')}${bar('Carbs', t.c, tg.carbs, 'carb')}${bar('Fat', t.f, tg.fat, 'fat')}</div>` : '';
 }
 
-function foodCard(d, day, rules, v, limit, kcalPct, meals) {
-  const tg = TG(); const t = N.totals(meals);
-  const quick = (act, icon, label) => `<button class="qa" data-act="${act}" data-d="${d}">${icon}<span>${label}</span></button>`;
-  return `<section class="card h-card">
-    <div class="head"><div class="eyebrow">${I.food} Food</div><span class="faint" style="font-size:12px">goal ${kcal(v.goal)}${v.injured ? ' · injury' : ''}</span></div>
-    <div class="kc-row"><div class="h-big num">${nf0.format(Math.max(0, v.goal - v.kcal))}<small>kcal left</small></div><div class="eaten"><span class="eyebrow">Eaten</span><b class="num">${nf0.format(v.kcal)}</b></div></div>
-    <div class="meter ${v.overate ? 'over' : kcalPct > .85 ? 'low' : ''}" style="margin-top:12px"><i style="width:${(kcalPct * 100).toFixed(1)}%"></i></div>
-    <div class="foot">${!state.health.enabled ? `Goal ${kcal(v.goal)}` : day?.skip ? 'Skipped day: food doesn’t count.' : v.injured ? `Injury day: goal ${nf0.format(rules.injuryCut ?? 500)} kcal lower, no money in or out.` : v.cheat ? `Cheat meal logged · <b class="neg">−${rs(rules.penalty)}</b>` : v.overByCalories ? `${kcal(v.over)} over your goal · <b class="neg">−${rs(rules.penalty)}</b>` : `${kcal(Math.max(0, limit - v.kcal))} left before the ${kcal(limit)} limit`}</div>
+function foodCard(d, day, rules, v, limit, meals) {
+  const tg = TG(), t = N.totals(meals), left = v.goal - v.kcal, on = state.health.enabled;
+  const note = !on ? '' : day?.skip ? 'Skipped day, food doesn’t count' : v.cheat ? `Cheat meal logged, <span class="neg">−${rs(rules.penalty)}</span>` : v.overByCalories ? `Past the ${kcal(limit)} limit, <span class="neg">−${rs(rules.penalty)}</span>` : v.injured ? `Injury day, goal ${nf0.format(rules.injuryCut ?? 500)} kcal lower` : `${kcal(Math.max(0, limit - v.kcal))} before the ${nf0.format(limit)} limit`;
+  return `<section class="card">
+    <div class="head"><div class="eyebrow">${I.food}Food</div>${meals.length && tg ? `<button class="link" data-act="h-breakdown" data-d="${d}">Breakdown</button>` : ''}</div>
+    <div class="kc-row"><div class="h-big">${nf0.format(Math.abs(left))}<small>kcal ${left < 0 ? 'over' : 'left'}</small></div><div class="eaten"><span class="eyebrow">Eaten</span><b class="num">${nf0.format(v.kcal)}</b></div></div>
+    <div class="meter ${v.overate ? 'over' : left < 0 ? 'low' : ''}" style="--c:var(--protein)"><i style="width:${(v.goal ? Math.min(1, v.kcal / v.goal) * 100 : 0).toFixed(1)}%"></i></div>
+    ${note ? `<div class="foot">${note}</div>` : ''}
     ${macroBars(t, tg)}
-    ${tg ? `<button class="link" data-act="h-breakdown" data-d="${d}" style="margin-top:10px;font-size:13px">Full breakdown</button>` : `<button class="link" data-act="h-body" style="margin-top:10px;font-size:13px">Set your body & goal for protein, carbs and fat targets</button>`}
-    ${state.health.enabled && d >= (state.health.startDate || d) && !day?.skip ? `<div class="check ${v.injured ? 'on' : ''}" data-act="h-injury" data-d="${d}" style="margin-top:12px"><span class="box">${v.injured ? I.check : ''}</span><div><div class="t">Injured ${d === lifeToday() ? 'today' : 'this day'}</div><div class="s">Calorie goal −${nf0.format(rules.injuryCut ?? 500)} kcal. Steps don’t count, no money in or out.</div></div></div>` : ''}
-    <div class="qas">${quick('h-scan', I.barcode, 'Scan')}${quick('h-label', I.camera, 'Label')}${quick('h-recipes', I.bowl, 'Meal')}${quick('h-food', I.plus, 'Food')}</div>
-    ${meals.length ? `<div class="list" style="margin-top:12px">${meals.map((m) => `<button class="row" data-act="h-meal" data-d="${d}" data-id="${m.id}"><div class="ic ${m.cheat ? 'out' : ''}">${m.cheat ? '🍕' : m.src === 'scanned' ? '▥' : m.src === 'recipe' ? '🥘' : '🍽️'}</div><div class="mid"><div class="t">${esc(m.name)}${m.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${esc([m.amount, fmtTime(m.time), m.p != null ? `P ${g1(m.p)} · C ${g1(m.c)} · F ${g1(m.f)}` : ''].filter(Boolean).join(' · '))}</div></div><div class="amt">${kcal(m.kcal)}</div></button>`).join('')}</div>` : ''}
+    ${meals.length ? `<div class="list">${meals.map((m) => `<button class="row" data-act="h-meal" data-d="${d}" data-id="${m.id}"><div class="mid"><div class="t">${esc(m.name)}${m.cheat ? '<span class="tag warn">cheat</span>' : ''}</div><div class="s">${esc([howMuch(m.amount), fmtTime(m.time)].filter(Boolean).join(', '))}</div></div><div class="amt">${kcal(m.kcal)}</div></button>`).join('')}</div>` : '<p class="hint" style="margin:16px 0 0">Nothing logged yet. Tap + to add food.</p>'}
+    ${on && d >= (state.health.startDate || d) && !day?.skip ? `<div class="card-foot"><button class="sw" data-act="h-injury" data-d="${d}" role="switch" aria-checked="${!!v.injured}"><span>Injured ${d === lifeToday() ? 'today' : 'this day'}</span><span class="switch ${v.injured ? 'on' : ''}"></span></button></div>` : ''}
   </section>`;
 }
 
 function waterCard(d) {
-  const adds = state.health.water[d] || []; const ml = adds.reduce((s, x) => s + x, 0);
-  const goal = Math.round((TG()?.water || 3) * 1000); const cups = Math.ceil(goal / 250);
-  return `<section class="card h-card">
-    <div class="head"><div class="eyebrow">${I.drop} Water</div><span class="num" style="font-size:14px">${(ml / 1000).toFixed(2)} / ${(goal / 1000).toFixed(1)} L</span></div>
-    <div class="cups">${Array.from({ length: cups }, (_, i) => `<i class="${(i + 1) * 250 <= ml ? 'on' : ''}"></i>`).join('')}</div>
-    <div class="h-btns"><button class="btn ghost" data-act="h-water" data-d="${d}" data-ml="250">+ 250 ml</button><button class="btn ghost" data-act="h-water" data-d="${d}" data-ml="500">+ 500 ml</button><button class="btn ghost" data-act="h-water" data-d="${d}" data-ml="undo" ${adds.length ? '' : 'disabled'}>Undo</button></div>
+  const adds = state.health.water[d] || [], ml = adds.reduce((s, x) => s + x, 0);
+  const goal = Math.round((TG()?.water || 3) * 1000), l = (x) => (x / 1000).toFixed(x % 100 ? 2 : 1);
+  return `<section class="card">
+    <div class="head"><div class="eyebrow">${I.drop}Water</div>${adds.length ? `<button class="link" data-act="h-water" data-d="${d}" data-ml="undo">Undo</button>` : ''}</div>
+    <div class="h-big">${l(ml)}<small>of ${l(goal)} L</small></div>
+    <div class="meter" style="--c:var(--water)"><i style="width:${Math.min(100, (ml / goal) * 100).toFixed(1)}%"></i></div>
+    <div class="h-btns"><button class="btn" data-act="h-water" data-d="${d}" data-ml="250">250 ml</button><button class="btn" data-act="h-water" data-d="${d}" data-ml="500">500 ml</button></div>
   </section>`;
 }
 
-function weightCard() {
-  const w = state.health.weights.slice().sort((a, b) => a.date.localeCompare(b.date));
-  const last = w.at(-1); const trend = N.weightTrend(w, lifeToday());
-  const spark = ''; // the chart is in the Progress card now
-  return `<section class="card h-card">
-    <div class="head"><div class="eyebrow">${I.scale} Weight</div><span class="faint" style="font-size:12px">${w.length} weigh-in${w.length === 1 ? '' : 's'}</span></div>
-    ${last ? `<div class="kc-row"><div><div class="h-big num">${last.kg}<small>kg</small></div><div class="faint" style="font-size:12.5px;margin-top:2px">${esc(fmtDay(last.date))}</div></div>${trend != null ? `<div class="eaten"><span class="eyebrow">10-day avg</span><b class="num">${trend}</b></div>` : ''}</div>${spark}` : '<p class="faint" style="font-size:13.5px;margin:8px 0 0">Weigh in first thing in the morning for numbers you can compare.</p>'}
-    <div class="h-btns"><input class="input num" id="h-wkg" inputmode="decimal" placeholder="${last ? last.kg : 'kg'}" style="flex:1"><button class="btn accent" data-act="h-weigh" style="flex:0 0 auto;width:auto;padding:12px 22px">Log</button></div>
-    ${w.length ? `<button class="link" data-act="h-weights" style="margin-top:10px">See and edit weigh-ins</button>` : ''}
-  </section>`;
-}
 
 // ---------------------------------------------------------------- progress: where you started, where you are, where your calories say you should be
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -1700,12 +1610,12 @@ function startWeight() {
 function startSheet() {
   const h = state.health, t = lifeToday(); const st = startWeight();
   const sh = openSheet('Starting weight', `
-    <p class="lead" style="margin-top:0">Where you started. Your progress, how much you've lost and the chart all count from here.</p>
+    <p class="lead">Where you started. Your progress, how much you've lost and the chart all count from here.</p>
     <div class="opts" style="margin-top:6px">
-      <div class="field"><label class="eyebrow" for="sw-kg">Weight</label><div class="amount-box" style="margin-top:8px"><input id="sw-kg" class="num" inputmode="decimal" value="${st?.kg ?? ''}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">kg</span></div></div>
+      <div class="field"><label class="eyebrow" for="sw-kg">Weight</label><div class="amount-box"><input id="sw-kg" class="num" inputmode="decimal" value="${st?.kg ?? ''}"><span class="unit">kg</span></div></div>
       <div class="field"><label class="eyebrow" for="sw-date">On</label><input class="input num" type="date" id="sw-date" value="${st?.date ?? t}" max="${t}" style="margin-top:8px"></div>
     </div>
-    <div class="btn-row stick">${h.startWeight ? '<button class="btn ghost" data-sw-reset style="flex:0 0 auto;width:auto;padding:0 16px">Use first weigh-in</button>' : ''}<button class="btn accent" data-sw-save>Save</button></div>`);
+    <div class="btn-row stick">${h.startWeight ? '<button class="btn fit" data-sw-reset>Use first weigh-in</button>' : ''}<button class="btn accent" data-sw-save>Save</button></div>`);
   sh.addEventListener('click', (ev) => {
     if (ev.target.closest('[data-sw-reset]')) { delete h.startWeight; closeSheet(); commit('Starting weight is your first weigh-in'); return; }
     if (!ev.target.closest('[data-sw-save]')) return;
@@ -1720,10 +1630,10 @@ function startSheet() {
 function progressCard() {
   const h = state.health, t = lifeToday();
   const st = startWeight();
-  const head = `<div class="head"><div class="eyebrow">${I.scale} Progress</div>${st ? '<button class="link" data-act="h-start">Starting weight</button>' : ''}</div>`;
-  if (!st) return `<section class="card h-card progress-card">${head}
-    <p class="muted" style="margin:10px 0 14px;font-size:14.5px">Set the weight you started at. Balance shows how much you've lost, and a chart of your weight next to where your calories say it should be.</p>
-    <button class="btn accent" data-act="h-start">Set my starting weight</button></section>`;
+  const head = `<div class="head"><div class="eyebrow">${I.scale}Weight</div>${h.weights.length ? '<button class="link" data-act="h-weights">All weigh-ins</button>' : ''}</div>`;
+  const log = `<div class="h-btns"><input class="input num" id="h-wkg" aria-label="Today’s weight in kg" inputmode="decimal" placeholder="Today’s weight, kg"><button class="btn accent fit" data-act="h-weigh">Log</button></div>`;
+  if (!st) return `<section class="card">${head}<p class="muted">Log your weight to see your progress. Mornings give the steadiest numbers.</p>${log}</section>`;
+  const trend = N.weightTrend(h.weights.slice().sort((a, b) => a.date.localeCompare(b.date)), t);
   const ws = h.weights.filter((w) => w.date >= st.date).sort((a, b) => a.date.localeCompare(b.date));
   const now = ws.length ? ws.at(-1).kg : st.kg;
   const lost = r1(st.kg - now);
@@ -1738,57 +1648,53 @@ function progressCard() {
   const counted = exp.at(-1)?.counted || 0;
   const expNow = counted ? exp.at(-1).kg : null;
   const diff = expNow != null ? r1(now - expNow) : null;
-  const read = expNow == null ? 'Add what you eat and burn under Calories in & out to see where your weight should be from those numbers. The chart is on Today, under Goal forecast.'
+  const read = expNow == null ? ''
     : Math.abs(diff) < 0.3 ? `On track: your calories say ${r1(expNow)} kg, and you weigh ${now} kg.`
-    : diff > 0 ? `You weigh ${diff} kg more than your calories say (${r1(expNow)} kg). Water and salt move the scale day to day, so watch the trend over a week or two.`
+    : diff > 0 ? `You weigh ${diff} kg more than your calories say (${r1(expNow)} kg). Water and salt move the scale, so go by the trend.`
     : `You weigh ${Math.abs(diff)} kg less than your calories say (${r1(expNow)} kg).`;
-  return `<section class="card h-card progress-card">${head}
+  return `<section class="card">${head}
     <div class="pg-stats">
-      <div><span>Started</span><b class="num">${st.kg}<small> kg</small></b><i>${esc(fmtDay(st.date))}</i></div>
+      <button data-act="h-start"><span>Started</span><b class="num">${st.kg}<small> kg</small></b><i>${esc(fmtDay(st.date))}</i></button>
       <div><span>Now</span><b class="num">${now}<small> kg</small></b><i>${ws.length ? esc(fmtDay(ws.at(-1).date)) : 'no weigh-in yet'}</i></div>
       <div><span>${lost >= 0 ? 'Lost' : 'Gained'}</span><b class="num ${good ? 'pos' : ''}">${Math.abs(lost)}<small> kg</small></b><i>${goal != null ? `${toGo} kg to go` : '&nbsp;'}</i></div>
     </div>
-    ${pct != null ? `<div class="pg-bar"><div class="meter good"><i style="width:${(pct * 100).toFixed(1)}%"></i></div><div class="pg-ends"><span>${st.kg} kg</span><span>${Math.round(pct * 100)}% there</span><span>Goal ${goal} kg</span></div></div>` : ''}
-    <p class="faint pg-read">${read}</p>
+    ${pct != null ? `<div class="pg-bar"><div class="meter"><i style="width:${(pct * 100).toFixed(1)}%"></i></div><div class="pg-ends"><span>${st.kg} kg</span><span>${Math.round(pct * 100)}% there</span><span>Goal ${goal} kg</span></div></div>` : ''}
+    ${read || trend != null ? `<p class="pg-read">${[trend != null ? `10-day average ${trend} kg.` : '', read].filter(Boolean).join(' ')}</p>` : ''}
+    ${log}
   </section>`;
 }
 
-/** Calories in & out: what you ate and the total you burned (e.g. Whoop), day by day, and what they add up to. */
+/** Calories in & out: what you ate and the total you burned (e.g. WHOOP), day by day, and what they add up to. */
 function energyCard() {
   const h = state.health, t = lifeToday();
   const wk = N.energySummary(h.days, C.addDays(t, -7), C.addDays(t, -1));
-  const st = startWeight();
-  const since = st ? N.energySummary(h.days, st.date, C.addDays(t, -1)) : null;
   const goal = goalKg();
   const nowKg = latestWeight();
   const dGoal = goal != null && wk.n ? N.daysToGoal(nowKg, goal, wk.avgNet) : null;
   const ds = []; for (let i = 0; i < 7; i++) ds.push(C.addDays(t, -i));
   const row = (d) => {
     const day = h.days[d]; const e = N.eatenOf(day), b = N.burnedOf(day); const n = e != null && b != null ? b - e : null;
-    return `<button class="row" data-act="h-energy" data-d="${d}"><div class="mid"><div class="t">${esc(fmtDay(d))}${d === t ? ' <span class="faint" style="font-weight:500">so far</span>' : ''}</div>
-      <div class="s">In ${e != null ? nf0.format(e) : '—'} · Out ${b != null ? nf0.format(b) : '—'}${n != null ? ` · ${n >= 0 ? '−' : '+'}${Math.abs(r2(n / 7700))} kg` : ''}</div></div>
-      <div class="amt ${n > 0 ? 'in' : ''}">${n == null ? '<span class="tag">Add</span>' : `${n > 0 ? '−' : '+'}${nf0.format(Math.abs(n))}`}</div></button>`;
+    return `<button class="row" data-act="h-energy" data-d="${d}"><div class="mid"><div class="t">${esc(fmtDay(d))}</div>
+      <div class="s">${[e != null && `${nf0.format(e)} eaten`, b != null && `${nf0.format(b)} burned`].filter(Boolean).join(', ') || 'Nothing added yet'}</div></div>
+      <div class="amt ${n > 0 ? 'in' : ''}">${n == null ? '<span class="link">Add</span>' : `${n > 0 ? '−' : '+'}${nf0.format(Math.abs(n))}`}</div></button>`;
   };
-  const head = `<div class="head"><div class="eyebrow">${I.bolt} Calories in & out</div><span class="faint" style="font-size:12px">your numbers</span></div>`;
-  const top = wk.n ? `<div class="kc-row" style="margin-top:6px"><div><div class="eyebrow">${wk.avgNet >= 0 ? 'Losing about' : 'Gaining about'}</div><div class="h-big num">${Math.abs(wk.kgPerWeek)}<small>kg a week</small></div></div><div class="eaten"><span class="eyebrow">Avg ${wk.avgNet >= 0 ? 'deficit' : 'surplus'}</span><b class="num">${nf0.format(Math.abs(wk.avgNet))}</b></div></div>
-      <p class="faint pg-read">From your last ${wk.n} day${wk.n === 1 ? '' : 's'}: eating ${nf0.format(wk.avgEaten)} and burning ${nf0.format(wk.avgBurned)} a day.${dGoal ? ` At this rate you reach ${goal} kg in about ${dGoal < 14 ? `${dGoal} days` : `${Math.round(dGoal / 7)} weeks`}, around ${esc(fmtDay(C.addDays(t, dGoal)))}.` : goal != null && Math.abs(nowKg - goal) >= 0.05 ? ` At this rate you won't reach ${goal} kg.` : ''}${since?.n ? ` Since you started: ${since.net >= 0 ? '−' : '+'}${nf0.format(Math.abs(since.net))} kcal, about ${Math.abs(since.kg)} kg.` : ''}</p>`
-    : `<p class="muted" style="margin:10px 0 4px;font-size:14.5px">For each day, add what you ate and the total calories you burned (the number Whoop shows). Balance works out the weight change from your numbers, not from estimates.</p>`;
-  return `<section class="card h-card energy-card">${head}${top}
-    <div class="list" style="margin-top:12px">${ds.map(row).join('')}</div>
-    <button class="link" data-act="h-energy" data-d="${C.addDays(t, -7)}" style="margin-top:12px;font-size:13px">Add an older day</button>
-  </section>`;
+  const head = `<div class="head"><div class="eyebrow">${I.bolt}Calories in & out</div><button class="link" data-act="h-energy" data-d="${C.addDays(t, -7)}">Older day</button></div>`;
+  const top = wk.n ? `<div class="kc-row"><div><div class="eyebrow">${wk.avgNet >= 0 ? 'Losing about' : 'Gaining about'}</div><div class="h-big num">${Math.abs(wk.kgPerWeek)}<small>kg a week</small></div></div><div class="eaten"><span class="eyebrow">Avg ${wk.avgNet >= 0 ? 'deficit' : 'surplus'}</span><b class="num">${nf0.format(Math.abs(wk.avgNet))}</b></div></div>
+      <p class="pg-read">Your last ${wk.n} day${wk.n === 1 ? '' : 's'}: ${nf0.format(wk.avgEaten)} eaten and ${nf0.format(wk.avgBurned)} burned a day.${dGoal ? ` At this rate you reach ${goal} kg in about ${dGoal < 14 ? `${dGoal} days` : `${Math.round(dGoal / 7)} weeks`}, around ${esc(fmtDay(C.addDays(t, dGoal)))}.` : goal != null && Math.abs(nowKg - goal) >= 0.05 ? ` At this rate you won't reach ${goal} kg.` : ''}</p>`
+    : `<p class="muted">Add what you ate and the total you burned each day (the number WHOOP shows) to see your real weekly pace.</p>`;
+  return `<section class="card">${head}${top}<div class="list">${ds.map(row).join('')}</div></section>`;
 }
 function energySheet(d0) {
   const h = state.health, t = lifeToday(); let d = d0 && d0 <= t ? d0 : t;
   const body = () => {
     const day = h.days[d]; const logged = H.caloriesOf(day);
-    return `<div class="field" style="margin-top:0"><label class="eyebrow" for="en-d">Day</label><input class="input num" type="date" id="en-d" value="${d}" max="${t}" style="margin-top:8px"></div>
-    <div class="field"><label class="eyebrow" for="en-in">Calories eaten</label><div class="amount-box" style="margin-top:8px"><input id="en-in" class="num" inputmode="numeric" value="${day?.eatenKcal ?? ''}" placeholder="${logged || '0'}" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">kcal</span></div>
-      <p class="faint" style="font-size:12.5px;margin:6px 2px 0">${logged ? `Your food log says ${nf0.format(logged)} kcal. Leave this empty to use it, or type a different total.` : 'Nothing logged in Diet & food for this day. Type what you ate.'}</p></div>
-    <div class="field"><label class="eyebrow" for="en-out">Calories burned, total</label><div class="amount-box" style="margin-top:8px"><input id="en-out" class="num" inputmode="numeric" value="${day?.burn?.total ?? ''}" placeholder="0" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">kcal</span></div>
-      <p class="faint" style="font-size:12.5px;margin:6px 2px 0">The day's total from Whoop, resting burn included. With an Apple Watch, add Active and Resting Energy together.</p></div>
+    return `<div class="field"><label class="eyebrow" for="en-d">Day</label><input class="input num" type="date" id="en-d" value="${d}" max="${t}" style="margin-top:8px"></div>
+    <div class="field"><label class="eyebrow" for="en-in">Calories eaten</label><div class="amount-box"><input id="en-in" class="num" inputmode="numeric" value="${day?.eatenKcal ?? ''}" placeholder="${logged || '0'}"><span class="unit">kcal</span></div>
+      <p class="hint">${logged ? `Your food log says ${nf0.format(logged)} kcal. Leave this empty to use it, or type a different total.` : 'Nothing logged in Diet & food for this day. Type what you ate.'}</p></div>
+    <div class="field"><label class="eyebrow" for="en-out">Calories burned, total</label><div class="amount-box"><input id="en-out" class="num" inputmode="numeric" value="${day?.burn?.total ?? ''}" placeholder="0"><span class="unit">kcal</span></div>
+      <p class="hint">The day's total from WHOOP, resting burn included. With an Apple Watch, add Active and Resting Energy together.</p></div>
     <div id="en-res"></div>
-    <div class="btn-row stick">${day?.eatenKcal || day?.burn?.total ? '<button class="btn danger" data-en-clear style="flex:0 0 auto;width:auto;padding:0 18px">Clear</button>' : ''}<button class="btn accent" data-en-save>Save</button></div>`;
+    <div class="btn-row stick">${day?.eatenKcal || day?.burn?.total ? '<button class="btn danger fit" data-en-clear>Clear</button>' : ''}<button class="btn accent" data-en-save>Save</button></div>`;
   };
   const sh = openSheet('Calories in & out', body());
   const el = $('.sheet-body', sh);
@@ -1802,7 +1708,7 @@ function energySheet(d0) {
   };
   show();
   sh.addEventListener('input', (ev) => { if (ev.target.id !== 'en-d') show(); });
-  sh.addEventListener('change', (ev) => { if (ev.target.id === 'en-d' && ev.target.value) { d = ev.target.value > t ? t : ev.target.value; const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; show(); } });
+  sh.addEventListener('change', (ev) => { if (ev.target.id === 'en-d' && ev.target.value) { d = ev.target.value > t ? t : ev.target.value; setHTML(el, body()); show(); } });
   sh.addEventListener('click', (ev) => {
     if (ev.target.closest('[data-en-clear]')) {
       const rec = h.days[d]; if (rec) { delete rec.eatenKcal; if (rec.burn) delete rec.burn.total; }
@@ -1825,10 +1731,10 @@ function energySheet(d0) {
 // ---------------------------------------------------------------- goal forecast on Today: your target, your goal weight, when you get there
 /** The weight you're aiming for: the weight plan's target, else the one set on Today. */
 const goalKg = () => { const h = state.health; return h.plan?.targetKg > 0 ? h.plan.targetKg : h.goalKg > 0 ? h.goalKg : null; };
-/** What you burn on a usual day: your Whoop average, else the weight plan's burn, else the Body & goal estimate. */
+/** What you burn on a usual day: your WHOOP average, else the weight plan's burn, else the Body & goal estimate. */
 function usualBurn() {
   const h = state.health; const a = N.recentTotalBurn(h.days, lifeToday());
-  if (a) return { kcal: a.kcal, src: `your Whoop average over ${a.n} day${a.n === 1 ? '' : 's'}`, own: true };
+  if (a) return { kcal: a.kcal, src: `your WHOOP average over ${a.n} day${a.n === 1 ? '' : 's'}`, own: true };
   const r = planNow(); if (r?.ok && r.burn) return { kcal: Math.round(r.burn), src: 'an estimate from your weight plan' };
   const tg = TG(); if (tg?.maintenance) return { kcal: Math.round(tg.maintenance), src: 'an estimate from your body & goal' };
   return null;
@@ -1842,16 +1748,15 @@ const perWeek = (net) => { const k = Math.abs(Math.round((net * 7 / 7700) * 100)
 function forecastCard() {
   const h = state.health, t = lifeToday();
   const target = h.calorieGoal, goal = goalKg(), st = startWeight(), B = usualBurn(), nowKg = nowWeight();
-  const head = `<div class="head"><div class="eyebrow">${I.scale} Goal forecast</div><button class="link" data-act="h-goal">Change</button></div>`;
+  const head = `<div class="head"><div class="eyebrow">${I.scale}Goal forecast</div></div>`;
   const cells = `<div class="fc-top">
     <button class="fc-cell" data-act="h-goal"><span>Daily target</span><b class="num">${nf0.format(target)}<small> kcal</small></b></button>
     <button class="fc-cell" data-act="h-goal"><span>Goal weight</span><b class="num">${goal != null ? `${goal}<small> kg</small>` : '<em>Set</em>'}</b></button>
     <button class="fc-cell" data-act="h-energy" data-d="${t}"><span>You burn</span><b class="num">${B ? `${nf0.format(B.kcal)}<small> kcal</small>` : '<em>Add</em>'}</b></button></div>`;
-  const btns = `<div class="h-btns"><button class="btn ghost" data-act="h-food-quick" data-d="${t}">${I.plus} Add eaten</button><button class="btn ghost" data-act="h-energy" data-d="${t}">${I.bolt} Add burned</button></div>`;
-  const wrap = (inner) => `<section class="card h-card forecast-card">${head}${cells}${inner}${btns}</section>`;
-  if (goal == null || !nowKg) return wrap(`<p class="muted pg-read">Set your goal weight${nowKg ? '' : ' and your weight now'}. Balance shows when you'll get there at your target, and a chart of the app's plan against your own logged line.</p>`);
-  if (!B) return wrap('<p class="muted pg-read">Add the total calories you burn (the number Whoop shows) to see when you reach your goal.</p>');
-  if (Math.abs(nowKg - goal) < 0.05) return wrap(`<p class="muted pg-read">You're at ${goal} kg. Eat about what you burn, ${nf0.format(B.kcal)} kcal, to stay there.</p>`);
+  const wrap = (inner) => `<section class="card">${head}${cells}${inner}<div class="h-btns"><button class="btn" data-act="h-energy" data-d="${t}">Add calories burned</button></div></section>`;
+  if (goal == null || !nowKg) return wrap(`<p class="pg-read">Set your goal weight${nowKg ? '' : ' and your weight now'} to see when you’ll get there.</p>`);
+  if (!B) return wrap('<p class="pg-read">Add the total calories you burn (the number WHOOP shows) to see when you reach your goal.</p>');
+  if (Math.abs(nowKg - goal) < 0.05) return wrap(`<p class="pg-read">You're at ${goal} kg. Eat about what you burn, ${nf0.format(B.kcal)} kcal, to stay there.</p>`);
 
   const planNet = B.kcal - target;
   const sDate = st?.date && st.date <= t ? st.date : t, sKg = st?.kg ?? nowKg;
@@ -1874,26 +1779,22 @@ function forecastCard() {
   const tile = (cls, label, sub, main, foot) => `<div class="fc-tile ${cls}"><span class="fc-l"><i class="lk ${cls === 'plan' ? 'plan' : ''}"></i>${label}</span><span class="fc-s">${sub}</span><b>${main}</b><span class="fc-s">${foot}</span></div>`;
   const tiles = `<div class="fc-tiles">
     ${tile('plan', 'App plan', `${nf0.format(target)} a day since ${esc(shortDate(sDate))}`, planDate ? esc(shortDate(planDate)) : 'Won’t get there', perWeek(planNet))}
-    ${tile('you', 'You', pace ? `Eating ${nf0.format(pace.avgEaten)}, last ${pace.n} day${pace.n === 1 ? '' : 's'}` : 'No food logged lately', youDate ? esc(shortDate(youDate)) : pace ? 'Won’t get there' : '—', pace ? perWeek(pace.avgNet) : 'Log food to see')}
+    ${tile('you', 'You', pace ? `${nf0.format(pace.avgEaten)} a day lately` : 'No food logged lately', youDate ? esc(shortDate(youDate)) : pace ? 'Won’t get there' : '—', pace ? perWeek(pace.avgNet) : 'Log food to see')}
   </div>`;
-  const planToday = Math.round(plan.pts[0].kg * 10 - (planNet * daySpan(sDate, t) / 7700) * 10) / 10;
-  const clampPlan = planFull.reaches && planDate <= t ? goal : planToday;
   const lines = [];
   if (planDate && youDate) { const gap = daySpan(planDate, youDate); lines.push(Math.abs(gap) <= 3 ? 'At your pace you land right on the plan’s date.' : gap > 0 ? `At your pace you get there ${inTime(gap)} after the plan.` : `At your pace you get there ${inTime(-gap)} before the plan.`); }
-  if (sDate < t) lines.push(`The plan has you at ${clampPlan} kg today${h.weights.length ? `; you weigh ${nowKg} kg` : ''}.`);
-  if (nowDays != null) lines.push(`From today, eating ${nf0.format(target)} a day gets you to ${goal} kg in about ${inTime(nowDays)}, around ${esc(fmtDay(C.addDays(t, nowDays)))}.`);
-  else lines.push(`At ${nf0.format(target)} a day you won't reach ${goal} kg: it's ${planNet > 0 ? 'under' : 'over'} what you burn.`);
+  if (nowDays == null) lines.push(`At ${nf0.format(target)} a day you won't reach ${goal} kg: it's ${planNet > 0 ? 'under' : 'over'} what you burn.`);
   return wrap(`${tiles}
-    ${svg ? `<div class="pchart-wrap">${svg}</div><div class="plegend"><span><i class="lk plan"></i>App plan</span>${counted ? '<span><i class="lk"></i>You, from your calories</span>' : ''}${you ? '<span><i class="lk proj"></i>Your pace</span>' : ''}${actual.length ? '<span><i class="lk dot"></i>Weigh-ins</span>' : ''}<span><i class="lk goal"></i>Goal</span></div>` : ''}
-    <p class="faint pg-read">${lines.join(' ')}</p>
-    <p class="faint fc-src">You burn ${nf0.format(B.kcal)} a day: ${B.src}. Days without a burn number use it. A kilo is taken as 7,700 kcal.</p>`);
+    ${svg ? `<div class="pchart-wrap">${svg}</div><div class="plegend"><span><i class="lk plan"></i>App plan</span>${counted ? '<span><i class="lk"></i>You, by calories</span>' : ''}${you ? '<span><i class="lk proj"></i>Your pace</span>' : ''}${actual.length ? '<span><i class="lk dot"></i>Weigh-ins</span>' : ''}<span><i class="lk goal"></i>Goal</span></div>` : ''}
+    <p class="pg-read">${lines.join(' ')}</p>
+    <p class="hint">“You burn” is ${B.src}.</p>`);
 }
 
 /** Change the daily calorie target and the goal weight, with a live forecast. */
 function goalSheet() {
   const h = state.health, t = lifeToday(); const B = usualBurn(); const knowNow = !!nowWeight();
-  const box = (id, label, value, unit, hint, mode = 'numeric') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box" style="margin-top:8px"><input id="${id}" class="num" inputmode="${mode}" value="${value ?? ''}" style="font-size:26px"><span class="faint" style="font-size:14px;padding-right:6px">${unit}</span></div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
-  const sh = openSheet('Target & goal', `<div style="margin-top:-14px"></div>
+  const box = (id, label, value, unit, hint, mode = 'numeric') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box"><input id="${id}" class="num" inputmode="${mode}" value="${value ?? ''}"><span class="unit">${unit}</span></div>${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
+  const sh = openSheet('Target & goal', `
     ${box('gs-kcal', 'Daily calorie target', h.calorieGoal, 'kcal', h.plan?.apply ? 'Your weight plan sets this now. Changing it here unlinks the plan.' : `Also the limit for the overeating rule (+${nf0.format(h.overMargin)} kcal).`)}
     ${box('gs-kg', 'Goal weight', goalKg(), 'kg', '', 'decimal')}
     ${knowNow ? '' : box('gs-now', 'Your weight now', '', 'kg', 'Saved as your starting weight for today.', 'decimal')}
@@ -1906,7 +1807,7 @@ function goalSheet() {
     if (!B) { out.innerHTML = '<p class="faint" style="margin:14px 2px 0;font-size:13px">Add the calories you burn (Calories burned) to see a date.</p>'; return; }
     if (!(k >= 800) || !(g > 0) || !(now > 0)) { out.innerHTML = ''; return; }
     const net = B.kcal - k, d = N.daysToGoal(now, g, net);
-    out.innerHTML = `<div class="plan-out">${d != null ? `<div class="eyebrow">You'd reach ${g} kg in about</div><div class="h-big num">${d < 14 ? d : Math.round(d / 7)}<small>${d < 14 ? (d === 1 ? 'day' : 'days') : 'weeks'}</small></div><div class="plan-sun">Around <b>${esc(fmtDay(C.addDays(t, d)))}</b> · ${perWeek(net)}</div>`
+    out.innerHTML = `<div class="plan-out">${d != null ? `<div class="eyebrow">You'd reach ${g} kg in about</div><div class="h-big num">${d < 14 ? d : Math.round(d / 7)}<small>${d < 14 ? (d === 1 ? 'day' : 'days') : 'weeks'}</small></div><div class="plan-sun">Around <b>${esc(fmtDay(C.addDays(t, d)))}</b>, ${perWeek(net)}</div>`
       : Math.abs(now - g) < 0.05 ? `<div class="plan-sun">You're already at ${g} kg.</div>` : `<div class="eyebrow">At ${nf0.format(k)} kcal</div><div class="plan-sun">You won't reach ${g} kg: you'd ${net > 0 ? 'lose' : net < 0 ? 'gain' : 'stay the same'}${net ? ` (${perWeek(net)})` : ''}.</div>`}
       <p class="faint plan-how">You burn ${nf0.format(B.kcal)} a day (${B.src}), so ${nf0.format(k)} is a ${net >= 0 ? 'deficit' : 'surplus'} of ${nf0.format(Math.abs(net))}.</p>
       ${TG() && k < TG().bmr ? `<div class="notes"><div class="note warn"><b>Below your resting burn</b><span>${nf0.format(TG().bmr)} kcal is what your body uses at rest. Going under it for long isn't safe.</span></div></div>` : ''}</div>`;
@@ -1931,7 +1832,7 @@ function goalSheet() {
     if (now != null) h.startWeight = { kg: now, date: t };
     if (!kChanged) syncPlanGoal();
     closeSheet();
-    healthCommit(unlinked ? `Target ${kcal(h.calorieGoal)}. The weight plan no longer sets it` : `Target ${kcal(h.calorieGoal)}${g != null ? ` · goal ${g} kg` : ''}`);
+    healthCommit(unlinked ? `Target ${kcal(h.calorieGoal)}. The weight plan no longer sets it` : `Target ${kcal(h.calorieGoal)}${g != null ? `, goal ${g} kg` : ''}`);
   });
 }
 
@@ -1951,10 +1852,10 @@ function weightsSheet() {
     if (!w.length) return '<p class="lead">No weigh-ins yet.</p>';
     return w.map((x, i) => {
       const prev = w[i + 1]; const dl = prev ? Math.round((x.kg - prev.kg) * 10) / 10 : null;
-      return `<button class="line-item" data-wedit="${esc(x.date)}" style="width:100%;text-align:left;background:none;border:0;color:inherit;font:inherit;cursor:pointer"><div class="grow"><div class="t">${esc(fmtDay(x.date))}</div><div class="s">${esc(x.date)}${dl != null && dl !== 0 ? ` · ${dl > 0 ? '+' : '−'}${Math.abs(dl)} kg` : ''}</div></div><b class="num">${x.kg} kg</b></button>`;
+      return `<button class="line-item" data-wedit="${esc(x.date)}"><div class="grow"><div class="t">${esc(fmtDay(x.date))}</div>${dl ? `<div class="s">${Math.abs(dl)} kg ${dl > 0 ? 'up' : 'down'}</div>` : ''}</div><b class="num">${x.kg} kg</b></button>`;
     }).join('');
   };
-  const sh = openSheet('Weigh-ins', `<div id="w-list">${rows()}</div>`);
+  const sh = openSheet('Weigh-ins', `<div class="card lines" id="w-list">${rows()}</div>`);
   const redraw = () => { const el = $('#w-list', sh); if (el) el.innerHTML = rows(); };
   sh.addEventListener('click', (ev) => { const b = ev.target.closest('[data-wedit]'); if (b) weightEditSheet(b.dataset.wedit, redraw); });
 }
@@ -1962,9 +1863,9 @@ function weightEditSheet(date, onDone) {
   const h = state.health, t = lifeToday();
   const entry = h.weights.find((x) => x.date === date); if (!entry) return;
   const sh = openSheet('Edit weigh-in', `
-    <div class="field" style="margin-top:0"><label class="eyebrow" for="we-kg">Weight</label><div class="amount-box" style="margin-top:8px"><input id="we-kg" class="num" inputmode="decimal" value="${entry.kg}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">kg</span></div></div>
+    <div class="field"><label class="eyebrow" for="we-kg">Weight</label><div class="amount-box"><input id="we-kg" class="num" inputmode="decimal" value="${entry.kg}"><span class="unit">kg</span></div></div>
     <div class="field"><label class="eyebrow" for="we-date">Date</label><input class="input num" type="date" id="we-date" value="${esc(entry.date)}" max="${t}"></div>
-    <div class="btn-row stick"><button class="btn danger" data-we-del style="flex:0 0 auto;width:auto;padding:0 18px">Delete</button><button class="btn accent" data-we-save>Save</button></div>`);
+    <div class="btn-row stick"><button class="btn danger fit" data-we-del>Delete</button><button class="btn accent" data-we-save>Save</button></div>`);
   sh.addEventListener('click', (ev) => {
     if (ev.target.closest('[data-we-del]')) {
       const i = h.weights.indexOf(entry); if (i < 0) return;
@@ -1992,7 +1893,7 @@ function planNow() {
   const common = { profile: h.profile, currentKg: latestWeight(), targetKg: pl.targetKg, today: lifeToday(), exerciseKcal: pl.exerciseKcal, exerciseDays: pl.exerciseDays, sundayKcal: pl.sundayKcal, restingKcal: pl.restingKcal };
   return pl.mode === 'eta' ? N.weightEta({ ...common, eatKcal: pl.eatKcal, ...totalBurnFor(pl.totalKcal) }) : N.weightPlan({ ...common, targetDate: pl.targetDate });
 }
-/** Total daily burn for "When will I get there?": what you typed, else the 7-day average from Whoop, else nothing (estimate). */
+/** Total daily burn for "When will I get there?": what you typed, else the 7-day average from WHOOP, else nothing (estimate). */
 function totalBurnFor(typed) {
   if (Number(typed) > 0) return { totalKcal: Number(typed), totalSource: 'typed' };
   const a = N.recentTotalBurn(state.health.days, lifeToday());
@@ -2022,7 +1923,7 @@ function releasePlanGoal() {
   const tg = TG(); if (tg) { h.calorieGoal = tg.target; h.autoGoal = true; }
 }
 
-const burnLine = (r) => r.totalBurn ? `You burn about ${nf0.format(r.burn)} a day in total, resting included (${r.burnSource === 'typed' ? 'the number you entered' : `your average over the last ${r.burnSource.slice(3)} day${r.burnSource === 'avg1' ? '' : 's'} with a total from Whoop`}).` : `You burn about ${nf0.format(r.burn)} a day: ${nf0.format(r.base)} ${r.customResting ? 'resting (your number)' : 'resting and daily life'}${r.exAvg ? `, plus ${nf0.format(r.exAvg)} active` : ''}.`;
+const burnLine = (r) => r.totalBurn ? `You burn about ${nf0.format(r.burn)} a day in total, resting included (${r.burnSource === 'typed' ? 'the number you entered' : `your average over the last ${r.burnSource.slice(3)} day${r.burnSource === 'avg1' ? '' : 's'} with a total from WHOOP`}).` : `You burn about ${nf0.format(r.burn)} a day: ${nf0.format(r.base)} ${r.customResting ? 'resting (your number)' : 'resting and daily life'}${r.exAvg ? `, plus ${nf0.format(r.exAvg)} active` : ''}.`;
 const notesHtml = (notes) => `<div class="notes">${notes.map((n) => `<div class="note ${n.warn ? 'warn' : ''}"><b>${esc(n.t)}</b><span>${esc(n.s)}</span></div>`).join('')}</div>`;
 
 function planResultHtml(r, { targetKg, targetDate }) {
@@ -2031,7 +1932,7 @@ function planResultHtml(r, { targetKg, targetDate }) {
   return `<div class="plan-out">
     <div class="eyebrow">${hold ? 'To hold your weight, eat about' : 'Eat about'}</div>
     <div class="h-big num">${nf0.format(r.weekday)}<small>kcal a day</small></div>
-    ${r.sundays && r.sunday !== r.weekday ? `<div class="plan-sun">${r.sundayAdjusted ? 'Sundays up to' : 'Sundays'} <b class="num">${nf0.format(r.sunday)} kcal</b> · other days <b class="num">${nf0.format(r.weekday)}</b></div>` : ''}
+    ${r.sundays && r.sunday !== r.weekday ? `<div class="plan-sun">${r.sundayAdjusted ? 'Sundays up to' : 'Sundays'} <b class="num">${nf0.format(r.sunday)} kcal</b>, other days <b class="num">${nf0.format(r.weekday)}</b></div>` : ''}
     ${hold ? '' : `<div class="tg-grid plan-facts">
       <div><span>${up ? 'Gain' : 'Lose'}</span><b class="num">${r.change} kg</b></div>
       <div><span>By</span><b>${esc(fmtDay(r.endDate))}</b></div>
@@ -2057,7 +1958,7 @@ function etaResultHtml(r, { targetKg }) {
     const short = r.days < 14;
     head = `<div class="eyebrow">You'd reach ${targetKg} kg in about</div>
       <div class="h-big num">${short ? r.days : nf0.format(Math.round(r.weeks))}<small>${short ? (r.days === 1 ? 'day' : 'days') : 'weeks'}</small></div>
-      <div class="plan-sun">Around <b>${esc(fmtDay(r.date))}</b>${short ? '' : ` · ${nf0.format(r.days)} days`}</div>`;
+      <div class="plan-sun">Around <b>${esc(fmtDay(r.date))}</b>${short ? '' : `, ${nf0.format(r.days)} days`}</div>`;
   }
   return `<div class="plan-out">${head}
     ${r.status === 'there' ? '' : `<div class="tg-grid plan-facts">
@@ -2076,10 +1977,10 @@ function etaResultHtml(r, { targetKg }) {
 
 function planCard() {
   const h = state.health, pl = h.plan;
-  const head = (edit) => `<div class="head"><div class="eyebrow">${I.scale} Weight goal</div>${edit ? `<button class="link" data-act="h-plan">Edit</button>` : ''}</div>`;
-  if (!pl) return `<section class="card h-card plan-card">${head(false)}
-    <p class="muted" style="margin:10px 0 14px;font-size:14.5px">Pick the weight you want. Balance works out how much to eat to reach it by a date, or, from the calories you eat and burn, when you'll get there.</p>
-    <button class="btn accent" data-act="h-plan">Plan my weight goal</button></section>`;
+  const head = (edit) => `<div class="head"><div class="eyebrow">Weight plan</div>${edit ? `<button class="link" data-act="h-plan">Edit</button>` : ''}</div>`;
+  if (!pl) return `<section class="card">${head(false)}
+    <p class="muted">Pick a goal weight and see how much to eat to reach it by a date, or when you’ll get there.</p>
+    <button class="btn" data-act="h-plan" style="margin-top:14px">Make a plan</button></section>`;
   const r = planNow();
   const eta = pl.mode === 'eta';
   const end = eta ? (r?.ok && r.date ? r.date : null) : pl.targetDate;
@@ -2088,11 +1989,11 @@ function planCard() {
   const when = eta ? (end ? `around ${esc(fmtDay(end))}` : '') : `by ${esc(fmtDay(pl.targetDate))}`;
   const result = !r ? '' : !r.ok && r.why === 'date' ? '<p class="faint" style="margin:14px 2px 0">Your target date has passed. Tap Edit to set a new one.</p>'
     : eta ? etaResultHtml(r, { targetKg: pl.targetKg }) : planResultHtml(r, { targetKg: pl.targetKg, targetDate: pl.targetDate });
-  return `<section class="card h-card plan-card">${head(true)}
-    <div class="plan-line"><span class="faint">To ${pl.targetKg} kg ${when}</span></div>
+  return `<section class="card">${head(true)}
+    <div class="plan-line">To ${pl.targetKg} kg ${when}</div>
     ${say && !(r?.ok && r.dir === 'hold') ? `<div class="foot">${say}</div>` : ''}
     ${result}
-    ${pl.apply ? `<p class="faint" style="font-size:12.5px;margin:10px 0 0">Your daily calorie goal follows this plan${h.planSunday ? ', with its own goal on Sundays' : ''}.</p>` : `<p class="faint" style="font-size:12.5px;margin:10px 0 0">Your daily calorie goal is not linked to this plan.</p>`}
+    ${pl.apply ? '' : '<p class="hint">Your daily calorie goal isn’t linked to this plan.</p>'}
   </section>`;
 }
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -2108,7 +2009,7 @@ function planSheet() {
     ex: old?.exerciseKcal ?? 0, exd: old?.exerciseDays ?? 7, sun: old?.sundayKcal ?? '', tot: old?.totalKcal ?? '', rest: old?.restingKcal ?? '',
     eat: old?.eatKcal ?? avg ?? h.calorieGoal, apply: old ? !!old.apply : true, applyTouched: !!old,
   };
-  const field = (id, label, val, unit, mode = 'decimal', hint = '') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box" style="margin-top:8px"><input id="${id}" class="num" inputmode="${mode}" value="${val ?? ''}" style="font-size:24px"><span class="faint" style="font-size:14px;padding-right:6px">${unit}</span></div>${hint ? `<p class="faint" style="font-size:12.5px;margin:6px 2px 0">${hint}</p>` : ''}</div>`;
+  const field = (id, label, val, unit, mode = 'decimal', hint = '') => `<div class="field"><label class="eyebrow" for="${id}">${label}</label><div class="amount-box"><input id="${id}" class="num" inputmode="${mode}" value="${val ?? ''}"><span class="unit">${unit}</span></div>${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
   const body = () => {
     const eta = f.mode === 'eta';
     return `
@@ -2117,7 +2018,7 @@ function planSheet() {
     <div class="opts" style="margin-top:6px">${field('pl-cur', 'Weight now', f.cur, 'kg')}${field('pl-target', 'Target weight', f.target, 'kg')}</div>
     ${eta
       ? `${field('pl-eat', 'Calories I eat a day', f.eat, 'kcal', 'numeric', avg ? `Your last 7 days average ${nf0.format(avg)} kcal. <button class="link" data-use-avg style="font-size:12.5px;padding:6px 4px;margin:-6px -4px">Use that</button>` : 'A usual day. Log food for a few days and Balance can fill this in from what you ate.')}
-         ${field('pl-tot', 'Total calories I burn a day (includes resting burn, e.g. from Whoop)', f.tot, 'kcal', 'numeric', whoopAvg ? `Leave it empty to use your Whoop average of ${nf0.format(whoopAvg.kcal)} kcal over the last ${whoopAvg.n} day${whoopAvg.n === 1 ? '' : 's'}. Type one to override it.` : 'The whole day, resting and active together, as Whoop reports it. Leave it empty to work it out from the two numbers below.')}
+         ${field('pl-tot', 'Total calories I burn a day (includes resting burn, e.g. from WHOOP)', f.tot, 'kcal', 'numeric', whoopAvg ? `Leave it empty to use your WHOOP average of ${nf0.format(whoopAvg.kcal)} kcal over the last ${whoopAvg.n} day${whoopAvg.n === 1 ? '' : 's'}. Type one to override it.` : 'The whole day, resting and active together, as WHOOP reports it. Leave it empty to work it out from the two numbers below.')}
          ${field('pl-ex', 'Active calories I burn a day', f.ex, 'kcal', 'numeric', 'Only used if you give no total above: exercise and movement, the Active Energy number on your Apple Watch, or in the Health app.')}`
       : `<div class="field"><label class="eyebrow" for="pl-date">Reach it by</label><input class="input num" type="date" id="pl-date" value="${f.date}" min="${C.addDays(t, 1)}">
            <div class="chips wrap" style="margin-top:10px">${[[4, '4 weeks'], [8, '8 weeks'], [12, '12 weeks'], [26, '6 months']].map(([w, l]) => `<button class="chip" data-wk="${w}">${l}</button>`).join('')}</div></div>
@@ -2126,7 +2027,7 @@ function planSheet() {
     ${field('pl-sun', 'Sundays I eat about', f.sun, 'kcal', 'numeric', eta ? 'Optional. Leave it empty if Sundays are like other days.' : 'Optional. Leave it empty to eat the same every day. The other days adjust so you still land on the date.')}
     <div class="check ${f.apply ? 'on' : ''}" data-pl-apply style="margin-top:18px"><span class="box">${f.apply ? I.check : ''}</span><div><div class="t">${eta ? 'Use these calories as my daily goal' : 'Use it as my daily calorie goal'}</div><div class="s">Your Today screen and the overeating rule follow it, with its own goal on Sundays.</div></div></div>
     <div id="pl-res"></div>
-    <div class="btn-row stick">${old ? `<button class="btn danger" data-pl-remove style="flex:0 0 auto;width:auto;padding:0 18px">Remove</button>` : ''}<button class="btn accent" data-pl-save>${old ? 'Save' : eta ? 'Save estimate' : 'Make my plan'}</button></div>`;
+    <div class="btn-row stick">${old ? `<button class="btn danger fit" data-pl-remove>Remove</button>` : ''}<button class="btn accent" data-pl-save>${old ? 'Save' : eta ? 'Save estimate' : 'Make my plan'}</button></div>`;
   };
   const sh = openSheet(old ? 'Weight goal' : 'Plan my weight goal', body());
   const el = $('.sheet-body', sh);
@@ -2140,7 +2041,7 @@ function planSheet() {
     return f.mode === 'eta' ? N.weightEta({ ...c, eatKcal: f.eat }) : N.weightPlan({ ...c, targetDate: f.date });
   };
   const show = () => { pull(); $('#pl-res', sh).innerHTML = f.mode === 'eta' ? etaResultHtml(compute(), { targetKg: f.target }) : planResultHtml(compute(), { targetKg: f.target, targetDate: f.date }); };
-  const redraw = () => { const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; show(); };
+  const redraw = () => { setHTML(el, body()); show(); };
   show();
   sh.addEventListener('input', show);
   sh.addEventListener('click', async (ev) => {
@@ -2184,9 +2085,9 @@ function planSheet() {
     if (f.apply) syncPlanGoal(); else { h.planSunday = null; if (wasApplied) releasePlanGoal(); }
     if (h.days[t]) delete h.days[t].rules;
     closeSheet();
-    const msg = !eta ? (r.dir === 'hold' ? 'Plan saved · hold your weight' : `Plan saved · eat about ${nf0.format(r.weekday)} kcal a day`)
-      : r.status === 'never' ? `Saved · at ${nf0.format(r.avgIntake)} kcal you won't reach ${f.target} kg` : r.status === 'there' ? `Saved · you're at ${f.target} kg`
-      : `Saved · ${f.target} kg around ${fmtDay(r.date)}`;
+    const msg = !eta ? (r.dir === 'hold' ? 'Plan saved. Hold your weight' : `Plan saved. Eat about ${nf0.format(r.weekday)} kcal a day`)
+      : r.status === 'never' ? `Saved. At ${nf0.format(r.avgIntake)} kcal you won't reach ${f.target} kg` : r.status === 'there' ? `Saved. You're at ${f.target} kg`
+      : `Saved. ${f.target} kg around ${fmtDay(r.date)}`;
     healthCommit(msg);
   });
 }
@@ -2198,36 +2099,36 @@ function profileSheet(first = false) {
   const lastW = h.weights.slice().sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   if (lastW && !h.profile) p.weightKg = lastW.kg;
   const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${String(p[key]) === String(v) ? 'on' : ''}" data-pp="${key}" data-v="${v}">${l}</button>`).join('')}</div>`;
-  const field = (id, label, val, unit, mode = 'decimal') => `<div><label class="eyebrow" for="${id}">${label}</label><div class="amount-box" style="margin-top:8px"><input id="${id}" class="num" inputmode="${mode}" value="${val ?? ''}" style="font-size:22px"><span class="faint" style="font-size:14px;padding-right:6px">${unit}</span></div></div>`;
+  const field = (id, label, val, unit, mode = 'decimal') => `<div><label class="eyebrow" for="${id}">${label}</label><div class="amount-box"><input id="${id}" class="num" inputmode="${mode}" value="${val ?? ''}"><span class="unit">${unit}</span></div></div>`;
   const result = () => {
     const tg = N.targets({ ...p, age: +p.age, heightCm: +p.heightCm, weightKg: +p.weightKg, bodyFat: +p.bodyFat || null, pace: +p.pace });
     if (!tg) return '<p class="faint" style="margin:18px 2px 0">Fill in age, height and weight to see your numbers.</p>';
     const b = N.bmi({ heightCm: +p.heightCm, weightKg: +p.weightKg }); const bl = N.bmiLabel(b, +p.age);
-    return `<div class="card hero" style="margin-top:18px">
+    return `<div class="card" style="margin-top:18px">
       <div class="kc-row"><div><div class="eyebrow">Daily target</div><div class="h-big num">${nf0.format(tg.target)}<small>kcal</small></div></div><div class="eaten"><span class="eyebrow">Maintenance</span><b class="num">${nf0.format(tg.maintenance)}</b></div></div>
       <div class="tg-grid"><div><span>Protein</span><b class="num">${tg.protein} g</b></div><div><span>Carbs</span><b class="num">${tg.carbs} g</b></div><div><span>Fat</span><b class="num">${tg.fat} g</b></div><div><span>Fibre</span><b class="num">${tg.fibre} g</b></div><div><span>Sugar max</span><b class="num">${tg.sugarMax} g</b></div><div><span>Water</span><b class="num">${tg.water} L</b></div></div>
       <div class="divider"></div>
-      <div class="line-item" style="padding:0"><div class="grow"><div class="t">BMI ${b}</div><div class="s">${bl ? bl : 'Under 18 BMI is read on a growth chart for your age, so there’s no adult label.'}${+p.bodyFat ? ` · ${p.bodyFat}% body fat says more than BMI.` : ''}</div></div></div>
+      <div class="line-item" style="padding:0"><div class="grow"><div class="t">BMI ${b}</div><div class="s">${bl ? bl : 'Under 18 BMI is read on a growth chart for your age, so there’s no adult label.'}${+p.bodyFat ? `, ${p.bodyFat}% body fat says more than BMI.` : ''}</div></div></div>
       <div class="notes">${tg.notes.map((n) => `<div class="note ${n.warn ? 'warn' : ''}"><b>${esc(n.t)}</b><span>${esc(n.s)}</span></div>`).join('')}</div>
     </div>`;
   };
   const body = () => `
-    ${first ? '<p class="lead" style="margin-top:0">Tell Balance about you. It works out your calories, protein, carbs, fat and water, and your calorie target becomes the limit for the overeating rule.</p>' : ''}
+    ${first ? '<p class="lead">Tell Balance about you. It works out your calories, protein, carbs, fat and water, and your calorie target becomes the limit for the overeating rule.</p>' : ''}
     <div class="eyebrow label">Sex</div>${seg('sex', [['male', 'Male'], ['female', 'Female']])}
     <div class="opts" style="margin-top:16px">${field('pp-age', 'Age', p.age, 'years', 'numeric')}${field('pp-h', 'Height', p.heightCm, 'cm')}</div>
     <div class="opts" style="margin-top:12px">${field('pp-w', 'Weight', p.weightKg, 'kg')}${field('pp-bf', 'Body fat (optional)', p.bodyFat, '%')}</div>
-    <div class="field"><div class="eyebrow label">How active</div><div class="opts" style="grid-template-columns:1fr;display:grid">${Object.entries(N.ACTIVITY).map(([k, a]) => `<button class="opt ${p.activity === k ? 'on' : ''}" data-pp="activity" data-v="${k}" style="text-align:left;text-transform:none;letter-spacing:0;font-size:14px;padding:12px 14px"><b>${a.label}</b><br><span style="opacity:.7;font-weight:500">${a.sub}</span></button>`).join('')}</div></div>
+    <div class="field"><div class="eyebrow label">How active</div><div class="opts one">${Object.entries(N.ACTIVITY).map(([k, a]) => `<button class="opt ${p.activity === k ? 'on' : ''}" data-pp="activity" data-v="${k}"><b>${a.label}</b><br><span>${a.sub}</span></button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">Goal</div>${seg('goal', Object.entries(N.GOALS))}</div>
     ${p.goal !== 'maintain' ? `<div class="field"><div class="eyebrow label">Pace</div>${seg('pace', (p.goal === 'gain' ? [0.25, 0.5] : [0.25, 0.5, 0.75, 1]).map((x) => [x, `${x} kg/wk`]))}</div>` : ''}
     <div id="pp-res">${result()}</div>
-    <div class="btn-row"><button class="btn accent" data-pp-save>${first ? 'Use these targets' : 'Save'}</button></div>`;
+    <div class="btn-row stick"><button class="btn accent" data-pp-save>${first ? 'Use these targets' : 'Save'}</button></div>`;
   const sh = openSheet(first ? 'Your body & goal' : 'Body & goal', body());
   const el = $('.sheet-body', sh);
   const pull = () => { p.age = $('#pp-age', sh).value.trim(); p.heightCm = $('#pp-h', sh).value.trim(); p.weightKg = $('#pp-w', sh).value.trim(); p.bodyFat = $('#pp-bf', sh).value.trim(); };
   sh.addEventListener('input', () => { pull(); $('#pp-res', sh).innerHTML = result(); });
   sh.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-pp]');
-    if (b) { pull(); p[b.dataset.pp] = b.dataset.pp === 'pace' ? Number(b.dataset.v) : b.dataset.v; if (b.dataset.pp === 'goal' && p.goal === 'gain' && p.pace > 0.5) p.pace = 0.25; const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; return; }
+    if (b) { pull(); p[b.dataset.pp] = b.dataset.pp === 'pace' ? Number(b.dataset.v) : b.dataset.v; if (b.dataset.pp === 'goal' && p.goal === 'gain' && p.pace > 0.5) p.pace = 0.25; setHTML(el, body()); return; }
     if (!ev.target.closest('[data-pp-save]')) return;
     pull();
     const prof = { sex: p.sex, age: Math.round(+p.age), heightCm: +p.heightCm, weightKg: +p.weightKg, bodyFat: +p.bodyFat || null, activity: p.activity, goal: p.goal, pace: +p.pace };
@@ -2241,7 +2142,7 @@ function profileSheet(first = false) {
     if (h.autoGoal !== false && tg) { h.calorieGoal = tg.target; if (h.days[t]) delete h.days[t].rules; }
     closeSheet();
     if (first) { S.save(state); render(); setTimeout(() => rulesSheet(true), 350); }
-    else healthCommit(`Targets updated · ${kcal(h.calorieGoal)} a day`);
+    else healthCommit(`Targets updated, ${kcal(h.calorieGoal)} a day`);
   });
 }
 
@@ -2251,36 +2152,37 @@ const FIRST_GROUPS = ['Indian', 'Momos', 'WOW! Momo', 'Indo-Chinese', 'Vegetable
 function pickFood({ day, mode = 'log', onPick } = {}) {
   let q = '', brand = null;
   const lf = loggedFoods();
-  const row = (f) => `<button class="row" data-pick-food="${esc(f.id)}"><div class="ic">${f.source === 'recipe' ? '🥘' : f.source === 'scanned' ? '▥' : f.source === 'label' ? '📷' : f.source === 'hand' ? '✎' : '🍽️'}</div><div class="mid"><div class="t">${dietMark(f.diet)}${esc(f.name)}</div><div class="s">${esc([f.brand, f.serving?.label, f.count ? `${f.count} items` : ''].filter(Boolean).join(' · '))}${f.official ? ' <span class="tag ok" title="' + esc(f.official) + '">official</span>' : ''}</div></div><div class="amt">${f.n?.kcal != null ? kcal(f.n.kcal) : ''}</div></button>`;
-  const dietBar = () => `<div class="diet-bar" role="group" aria-label="Diet filter">${F.DIETS.map(([k, l]) => `<button class="dchip ${dietSel().includes(k) ? 'on' : ''}" data-diet="${k}" aria-pressed="${dietSel().includes(k)}"><i class="dm dm-${k}"></i>${l}</button>`).join('')}</div>`;
+  const row = (f) => `<button class="row" data-pick-food="${esc(f.id)}"><div class="mid"><div class="t">${dietMark(f.diet)}${esc(f.name)}</div><div class="s">${esc([f.brand, f.serving?.label, f.count ? `${f.count} items` : ''].filter(Boolean).join(', '))}${f.official ? ' <span class="tag ok" title="' + esc(f.official) + '">official</span>' : ''}</div></div><div class="amt">${f.n?.kcal != null ? kcal(f.n.kcal) : ''}</div></button>`;
+  const dietBar = () => `<div class="diet-bar filter" role="group" aria-label="Show">${F.DIETS.map(([k, l]) => `<button class="dchip ${dietSel().includes(k) ? 'on' : ''}" data-diet="${k}" aria-pressed="${dietSel().includes(k)}"><i class="dm dm-${k}"></i>${l}</button>`).join('')}</div>`;
   const pool = new Map();
   const list = (title, foods, extra = '') => { foods = byDiet(foods); foods.forEach((f) => pool.set(f.id, f)); return foods.length ? `<div class="section-head"><h2>${title}</h2>${extra}</div><div class="list">${foods.map(row).join('')}</div>` : ''; };
   const content = () => {
     pool.clear();
     if (q || brand) {
-      const res = F.searchFoods(q, [...myFoods(), ...state.health.recipes.map(recipeFood)], { brandGroup: brand, limit: 60, diets: dietSel() });
+      const res = F.searchFoods(q, [...myFoods(), ...state.health.recipes.map(recipeFood)], { brandGroup: brand, limit: 40, diets: dietSel() });
       res.forEach((f) => pool.set(f.id, f));
       return `${brand ? `<div class="chips" style="margin-top:12px"><button class="chip on" data-brand="">${esc(brand === 'Mine' ? 'Your foods' : brand)} ✕</button></div>` : ''}
         ${res.length ? `<div class="list" style="margin-top:12px">${res.map(row).join('')}</div>` : `<div class="empty"><b>${q ? `Nothing called “${esc(q)}”` : 'Nothing here'}</b>${dietSel().length < 3 ? 'Your diet filter is hiding some foods. Turn on Egg or Non-veg above to see more. ' : ''}Scan its barcode, read the label, or add it by hand.</div>`}
-        <div class="h-btns"><button class="btn ghost" data-fp="create">${I.edit} Add “${esc(q || 'a food')}” by hand</button></div>`;
+        <div class="h-btns"><button class="btn" data-fp="create">${I.edit} Add “${esc(q || 'a food')}” by hand</button></div>`;
     }
     const recipes = state.health.recipes.map(recipeFood);
-    return `${list('Your meals', recipes, '<button class="link" data-fp="new-meal">+ New meal</button>')}
-      ${!recipes.length && mode === 'log' ? '<div class="section-head"><h2>Your meals</h2><button class="link" data-fp="new-meal">+ New meal</button></div><p class="faint" style="font-size:13px;margin:0 4px">Save dishes you make often, like your fried rice, and log them in one tap.</p>' : ''}
-      ${list('Recent', lf.recent)}${list('Most eaten', lf.most)}
+    return `${list('Your meals', recipes, '<button class="link" data-fp="new-meal">New meal</button>')}
+      ${!recipes.length && mode === 'log' ? '<div class="section-head"><h2>Your meals</h2><button class="link" data-fp="new-meal">New meal</button></div><p class="hint">Save dishes you make often, like your fried rice, and log them in one tap.</p>' : ''}
+      ${list('Recent', lf.recent)}${list('Most eaten', lf.most.filter((f) => !lf.recent.some((x) => x.id === f.id)))}
       ${list('Your foods', myFoods().slice(-8).reverse())}
       <div class="section-head"><h2>Browse</h2></div>
       <div class="chips wrap">${[...FIRST_GROUPS, ...F.BRAND_GROUPS.filter((b) => !FIRST_GROUPS.includes(b)), ...(myFoods().length ? ['Mine'] : [])].map((b) => `<button class="chip" data-brand="${esc(b)}">${esc(b === 'Mine' ? 'Your foods' : b)}</button>`).join('')}</div>
-      <p class="faint" style="font-size:12px;margin:14px 4px 0">${F.FOODS.length} foods built in. Restaurant and home values are good estimates. Scan or read the label for exact numbers on packets.</p>`;
+      <p class="hint">Restaurant and home values are estimates. Scan a packet for exact numbers.</p>`;
   };
-  const sh = openSheet(mode === 'build' ? 'Add to meal' : `Add food · ${fmtDay(day)}`, `
-    <div class="search-box">${I.search}<input id="fp-q" placeholder="Search: dal tadka, Maggi, Farmhouse…" autocomplete="off" autocapitalize="off"></div>
+  const sh = openSheet(mode === 'build' ? 'Add to meal' : day === lifeToday() ? 'Add food' : `Add food for ${fmtDay(day)}`, `
+    <div class="search-box">${I.search}<input id="fp-q" placeholder="Dal tadka, Maggi, Farmhouse…" aria-label="Search foods" autocomplete="off" autocapitalize="off"></div>
     ${dietBar()}
     ${mode === 'log' ? `<div class="qas" style="margin-top:12px"><button class="qa" data-fp="scan">${I.barcode}<span>Scan</span></button><button class="qa" data-fp="label">${I.camera}<span>Label</span></button><button class="qa" data-fp="create">${I.edit}<span>By hand</span></button><button class="qa" data-fp="quick">${I.bolt}<span>Quick</span></button></div>` : ''}
     <div id="fp-res">${content()}</div>`);
   const inp = $('#fp-q', sh), out = $('#fp-res', sh);
   if (FINE) setTimeout(() => inp.focus(), 300);
-  inp.addEventListener('input', () => { q = inp.value.trim(); out.innerHTML = content(); });
+  let wait = 0; // draw once you pause, not on every letter
+  inp.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(() => { q = inp.value.trim(); out.innerHTML = content(); }, 90); });
   const done = (food) => amountSheet(food, { day, mode, onPick });
   sh.addEventListener('click', (ev) => {
     const dt = ev.target.closest('[data-diet]');
@@ -2330,27 +2232,27 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
   const changed = () => a.mix.some((f) => Math.abs(f - 1) > 1e-6);
   const curFood = () => (recipe && changed() ? { ...recipeFood({ ...recipe, items: items.map((it, i) => scaleItem(it, a.mix[i])) }), id: food.id } : food);
   const advRows = () => items.map((it, i) => { const q = baseQty(it); const cur = r2(q.v * a.mix[i]);
-    return `<div class="adv-row"><div class="mid"><div class="t">${esc(it.name)}</div><div class="s">Usually ${q.u === '×' ? `${q.v} serving${q.v === 1 ? '' : 's'}` : `${q.v} ${q.u}`} · <span data-adv-k="${i}">${kcal(Math.round((it.kcal || 0) * a.mix[i]))}</span></div></div>
+    return `<div class="adv-row"><div class="mid"><div class="t">${esc(it.name)}</div><div class="s">Usually ${q.u === '×' ? `${q.v} serving${q.v === 1 ? '' : 's'}` : `${q.v} ${q.u}`}, <span data-adv-k="${i}">${kcal(Math.round((it.kcal || 0) * a.mix[i]))}</span></div></div>
       <div class="adv-in"><button class="icon-btn" data-adv-step="${i}" data-dir="-1" aria-label="Less">−</button><input class="num" data-adv="${i}" inputmode="decimal" value="${cur}" aria-label="${esc(it.name)} amount"><span class="faint">${q.u}</span><button class="icon-btn" data-adv-step="${i}" data-dir="1" aria-label="More">+</button></div></div>`; }).join('');
-  const advBlock = () => (recipe && mode === 'log' && items.length ? `<div class="check ${a.adv ? 'on' : ''}" data-am-adv style="margin-top:16px"><span class="box">${a.adv ? I.check : ''}</span><div><div class="t">Advanced: change ingredients</div><div class="s">Change how much of each ingredient went in this time. Your saved meal stays the same.</div></div></div>
+  const advBlock = () => (recipe && mode === 'log' && items.length ? `<div class="check ${a.adv ? 'on' : ''}" data-am-adv style="margin-top:16px"><span class="box">${a.adv ? I.check : ''}</span><div><div class="t">Change ingredients</div><div class="s">Just for this time. Your saved meal stays the same.</div></div></div>
     ${a.adv ? `<div class="adv-list">${advRows()}${changed() ? '<button class="link" data-adv-reset style="margin-top:10px;font-size:13px">Back to the usual amounts</button>' : ''}</div>` : ''}` : '');
   const preview = () => {
     const n = N.scale(curFood(), amount());
-    return `<div class="amt-hero"><div class="h-big num">${nf0.format(n.kcal || 0)}<small>kcal</small></div><div class="s faint">${esc(N.amountLabel(food, amount()))}</div></div>
+    return `<div class="amt-hero"><div class="h-big num">${nf0.format(n.kcal || 0)}<small>kcal</small></div></div>
       <div class="tg-grid">${N.NUTRIENTS.slice(1).map(([k, l, u]) => `<div><span>${l}</span><b class="num">${n[k] == null ? '—' : `${n[k]} ${u}`}</b></div>`).join('')}</div>`;
   };
   const body = () => `
-    <div class="row" style="cursor:default"><div class="ic">${food.source === 'recipe' ? '🥘' : '🍽️'}</div><div class="mid"><div class="t">${esc(food.name)}</div><div class="s">${esc([food.brand, food.serving?.label && `per ${food.serving.label}${food.serving.g ? ` (${food.serving.g} ${unit})` : ''}`].filter(Boolean).join(' · '))}</div></div></div>
-    ${perGram ? `<div class="seg" style="margin-top:16px"><button class="${!a.useG ? 'on' : ''}" data-am="serv">Servings</button><button class="${a.useG ? 'on' : ''}" data-am="g">${unit === 'ml' ? 'Millilitres' : 'Grams'}</button></div>` : ''}
-    ${a.useG ? `<div class="field"><label class="eyebrow" for="am-g">How much did you eat?</label><div class="amount-box"><input id="am-g" class="num" inputmode="decimal" value="${a.g}" style="font-size:26px"><span class="faint" style="font-size:15px;padding-right:6px">${unit}</span></div></div>`
+    ${food.brand || food.serving?.g ? `<p class="lead">${esc([food.brand, food.serving?.g && `${food.serving.label} is ${food.serving.g} ${unit}`].filter(Boolean).join(', '))}</p>` : ''}
+    ${perGram ? `<div class="seg"><button class="${!a.useG ? 'on' : ''}" data-am="serv">Servings</button><button class="${a.useG ? 'on' : ''}" data-am="g">${unit === 'ml' ? 'Millilitres' : 'Grams'}</button></div>` : ''}
+    ${a.useG ? `<div class="field"><label class="eyebrow" for="am-g">How much did you eat?</label><div class="amount-box"><input id="am-g" class="num" inputmode="decimal" value="${a.g}"><span class="unit">${unit}</span></div></div>`
       : `<div class="field"><div class="eyebrow label">How many</div><div class="opts three">${[0.25, 0.5, 1, 1.5, 2, 3].map((x) => `<button class="opt ${a.servings === x ? 'on' : ''}" data-sv="${x}">${{ 0.25: '¼', 0.5: '½', 1.5: '1½' }[x] || x}</button>`).join('')}</div>
-        <div class="amount-box" style="margin-top:10px"><input id="am-s" class="num" inputmode="decimal" value="${a.servings}" style="font-size:22px"><span class="faint" style="font-size:14px;padding-right:6px">× ${esc(food.serving?.label || 'serving')}</span></div></div>`}
+        <div class="amount-box" style="margin-top:10px"><input id="am-s" class="num" inputmode="decimal" value="${a.servings}"><span class="unit">× ${esc(food.serving?.label || 'serving')}</span></div></div>`}
     <div id="am-prev">${preview()}</div>
     ${advBlock()}
     ${mode === 'log' ? `<div class="field"><label class="eyebrow" for="am-t">Time</label><input class="input num" type="time" id="am-t" value="${a.time}"></div>
-      <div class="check ${a.cheat ? 'on' : ''}" data-am-cheat style="margin-top:16px"><span class="box">${a.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">Counts as overeating for the day whatever the calories: −${rs(state.health.penalty)}, once a day at most, and that day's steps don't count.</div></div></div>` : ''}
-    <div class="btn-row">${existing ? `<button class="btn danger" data-am-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-am-ok>${existing ? 'Save' : mode === 'build' ? 'Add to meal' : 'Add food'}</button></div>`;
-  const sh = openSheet(existing ? 'Edit food' : 'How much?', body());
+      <div class="check ${a.cheat ? 'on' : ''}" data-am-cheat style="margin-top:16px"><span class="box">${a.cheat ? I.check : ''}</span><div><div class="t">Cheat meal</div><div class="s">−${rs(state.health.penalty)}, whatever the calories. Steps don’t count that day.</div></div></div>` : ''}
+    <div class="btn-row stick">${existing ? `<button class="btn danger fit" data-am-del aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-am-ok>${existing ? 'Save' : mode === 'build' ? 'Add to meal' : 'Add food'}</button></div>`;
+  const sh = openSheet(food.name, body());
   const el = $('.sheet-body', sh);
   const pull = () => {
     const gi = $('#am-g', sh), si = $('#am-s', sh), ti = $('#am-t', sh);
@@ -2360,13 +2262,13 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
     sh.querySelectorAll('[data-adv]').forEach((inp) => { const i = Number(inp.dataset.adv); const b = baseQty(items[i]).v; const q = Math.max(0, Number(inp.value.replace(',', '.')) || 0); a.mix[i] = b > 0 ? q / b : 1; });
   };
   const advKcal = () => sh.querySelectorAll('[data-adv-k]').forEach((x) => { const i = Number(x.dataset.advK); x.textContent = kcal(Math.round((items[i].kcal || 0) * a.mix[i])); });
-  const redraw = () => { const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; };
+  const redraw = () => { setHTML(el, body()); };
   sh.addEventListener('input', () => { pull(); advKcal(); $('#am-prev', sh).innerHTML = preview(); });
   sh.addEventListener('click', (ev) => {
     const m = ev.target.closest('[data-am]'); if (m) { pull(); a.useG = m.dataset.am === 'g'; return redraw(); }
-    const sv = ev.target.closest('[data-sv]'); if (sv) { a.servings = Number(sv.dataset.sv); return redraw(); }
+    const sv = ev.target.closest('[data-sv]'); if (sv) { pull(); a.servings = Number(sv.dataset.sv); return redraw(); }
     if (ev.target.closest('[data-am-adv]')) { pull(); a.adv = !a.adv; if (!a.adv) a.mix = items.map(() => 1); return redraw(); }
-    if (ev.target.closest('[data-adv-reset]')) { a.mix = items.map(() => 1); return redraw(); }
+    if (ev.target.closest('[data-adv-reset]')) { pull(); a.mix = items.map(() => 1); return redraw(); }
     const st = ev.target.closest('[data-adv-step]');
     if (st) { pull(); const i = Number(st.dataset.advStep); const q = baseQty(items[i]); const step = q.u === 'g' || q.u === 'ml' ? (q.v >= 40 ? 10 : q.v >= 10 ? 5 : 1) : 0.25; const cur = Math.max(0, r2(q.v * a.mix[i] + step * Number(st.dataset.dir))); a.mix[i] = q.v > 0 ? cur / q.v : 1; return redraw(); }
     const ch = ev.target.closest('[data-am-cheat]'); if (ch) { a.cheat = !a.cheat; ch.classList.toggle('on', a.cheat); $('.box', ch).innerHTML = a.cheat ? I.check : ''; return; }
@@ -2378,7 +2280,7 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
     pull();
     if (a.useG ? !(a.g > 0) : !(a.servings > 0)) return warn('How much did you have?');
     const amt = amount(); const n = N.scale(curFood(), amt); const mixed = recipe && changed();
-    const item = { name: food.brand && !food.name.includes(food.brand) ? `${food.name} · ${food.brand}` : food.name, ref: food.id, src: food.source, amount: N.amountLabel(food, amt) + (mixed ? ' · ingredients changed' : ''), ...amt, ...n, kcal: n.kcal || 0, mix: mixed ? a.mix.map((f) => Math.round(f * 1000) / 1000) : undefined };
+    const item = { name: food.brand && !food.name.includes(food.brand) ? `${food.name}, ${food.brand}` : food.name, ref: food.id, src: food.source, amount: N.amountLabel(food, amt) + (mixed ? ', ingredients changed' : ''), ...amt, ...n, kcal: n.kcal || 0, mix: mixed ? a.mix.map((f) => Math.round(f * 1000) / 1000) : undefined };
     if (a.useG) item.g = a.g; else if (food.serving?.g) item.g = Math.round(food.serving.g * a.servings);
     if (mode === 'build') { closeSheet(); closeSheet(); onPick?.(item); return; }
     const to = existing ? day : landDay(day), rec = dayRec(to);
@@ -2387,24 +2289,24 @@ function amountSheet(food, { day, mode = 'log', onPick, existing } = {}) {
     closeAllSheets();
     if (!existing && to !== healthDay()) ui.hday = to;
     if (!existing && ui.tab === 'meals') { ui.tab = 'food'; history.replaceState({ tab: 'food' }, '', '#food'); }
-    healthCommit(existing ? 'Saved' : `${food.name} · ${kcal(item.kcal)} added`);
+    healthCommit(existing ? 'Saved' : `${food.name} added, ${kcal(item.kcal)}`);
   });
 }
 
 // ---------------------------------------------------------------- your own foods
 function createFoodSheet(pre = {}, { onSaved, note } = {}) {
   const f = { name: pre.name || '', brand: pre.brand || '', diet: pre.diet || null, per: pre.per || '100', servingG: pre.servingG || '', barcode: pre.barcode || '', source: pre.source || 'hand', n: { ...(pre.n || {}) } };
-  const nf = ([k, l, u]) => `<div><label class="eyebrow" for="cf-${k}">${l}</label><div class="amount-box" style="margin-top:6px"><input id="cf-${k}" class="num" inputmode="decimal" value="${f.n[k] ?? ''}" placeholder="—" style="font-size:19px"><span class="faint" style="font-size:13px;padding-right:6px">${u}</span></div></div>`;
+  const nf = ([k, l, u]) => `<div><label class="eyebrow" for="cf-${k}">${l}</label><div class="amount-box"><input id="cf-${k}" class="num" inputmode="decimal" value="${f.n[k] ?? ''}" placeholder="—"><span class="unit">${u}</span></div></div>`;
   const sh = openSheet(pre.barcode ? 'Add this product' : 'Add a food', `
-    ${note ? `<p class="lead" style="margin-top:0">${note}</p>` : ''}
-    <div class="field" style="margin-top:0"><label class="eyebrow" for="cf-name">Name</label><input class="input" id="cf-name" value="${esc(f.name)}" placeholder="Paneer wrap from canteen"></div>
+    ${note ? `<p class="lead">${note}</p>` : ''}
+    <div class="field"><label class="eyebrow" for="cf-name">Name</label><input class="input" id="cf-name" value="${esc(f.name)}" placeholder="Paneer wrap from canteen"></div>
     <div class="field"><label class="eyebrow" for="cf-brand">Brand <span class="faint">optional</span></label><input class="input" id="cf-brand" value="${esc(f.brand)}"></div>
     <div class="field"><div class="eyebrow label">Diet <span class="faint">optional</span></div><div class="diet-bar" style="margin-top:8px">${F.DIETS.map(([k, l]) => `<button class="dchip ${f.diet === k ? 'on' : ''}" data-cfdiet="${k}"><i class="dm dm-${k}"></i>${l}</button>`).join('')}</div></div>
     <div class="field"><div class="eyebrow label">The numbers are per</div><div class="seg"><button class="${f.per === '100' ? 'on' : ''}" data-per="100">100 g / ml</button><button class="${f.per === 'serving' ? 'on' : ''}" data-per="serving">1 serving</button></div>
-      <div class="amount-box" id="cf-sbox" style="margin-top:10px;${f.per === 'serving' ? '' : 'display:none'}"><input id="cf-sg" class="num" inputmode="decimal" value="${f.servingG}" placeholder="Serving size" style="font-size:19px"><span class="faint" style="font-size:13px;padding-right:6px">g in a serving</span></div></div>
+      <div class="amount-box" id="cf-sbox" style="margin-top:10px;${f.per === 'serving' ? '' : 'display:none'}"><input id="cf-sg" class="num" inputmode="decimal" value="${f.servingG}" placeholder="Serving size"><span class="unit">g in a serving</span></div></div>
     <div class="nf-grid">${N.NUTRIENTS.map(nf).join('')}</div>
-    ${pre.barcode ? `<p class="faint" style="font-size:12.5px;margin:12px 2px 0">Barcode ${esc(pre.barcode)}. Next time you scan it, it's found straight away.</p>` : ''}
-    <div class="btn-row">${!pre.fromLabel ? `<button class="btn ghost" data-cf-label style="flex:0 0 auto;width:auto;padding:16px 16px">${I.camera} Read label</button>` : ''}<button class="btn accent" data-cf-save>Save food</button></div>`);
+    ${pre.barcode ? `<p class="hint">Barcode ${esc(pre.barcode)}. Next time you scan it, it's found straight away.</p>` : ''}
+    <div class="btn-row stick">${!pre.fromLabel ? `<button class="btn fit" data-cf-label>${I.camera} Read label</button>` : ''}<button class="btn accent" data-cf-save>Save food</button></div>`);
   if (FINE && !f.name) setTimeout(() => $('#cf-name', sh)?.focus(), 300);
   sh.addEventListener('click', async (ev) => {
     const dd = ev.target.closest('[data-cfdiet]');
@@ -2435,7 +2337,7 @@ function createFoodSheet(pre = {}, { onSaved, note } = {}) {
 }
 
 async function runOCR(file) {
-  const sh = openSheet('Reading the label…', `<p class="lead" style="margin-top:0" id="ocr-msg">Getting the reader ready. The first time it downloads the reader (about 15 MB), so give it a minute on mobile data.</p><div class="meter"><i id="ocr-bar" style="width:4%"></i></div>`);
+  const sh = openSheet('Reading the label…', `<p class="lead" id="ocr-msg">Getting the reader ready. The first time it downloads the reader (about 15 MB), so give it a minute on mobile data.</p><div class="meter"><i id="ocr-bar" style="width:4%"></i></div>`);
   try {
     const text = await SC.readLabel(file, (p) => { const b = $('#ocr-bar', sh); if (b) { b.style.width = `${Math.max(4, p * 100)}%`; $('#ocr-msg', sh).textContent = 'Reading the numbers…'; } });
     if (sheetStack.at(-1)?.sh === sh) closeSheet();
@@ -2460,9 +2362,9 @@ function scanSheet(day) {
   const sh = openSheet('Scan a barcode', `
     <div class="scan-box"><video id="sc-v" playsinline muted autoplay></video><i class="aim"></i></div>
     <p class="faint" id="sc-msg" style="text-align:center;font-size:13.5px;margin:10px 0 0">Starting the camera…</p>
-    <div class="h-btns"><button class="btn ghost" data-sc-photo>${I.camera} Photo of barcode</button></div>
-    <div class="field"><label class="eyebrow" for="sc-num">Or type the number</label><div class="opts"><input class="input num" id="sc-num" inputmode="numeric" placeholder="8901058000290" style="flex:1"><button class="btn accent" data-sc-go style="flex:0 0 auto;width:auto;padding:12px 18px">Look up</button></div></div>
-    <p class="faint" style="font-size:12px;margin:14px 2px 0">Looks the barcode up in Open Food Facts, a free public food database. Only the barcode number is sent.</p>`);
+    <div class="h-btns"><button class="btn" data-sc-photo>${I.camera} Photo of barcode</button></div>
+    <div class="field"><label class="eyebrow" for="sc-num">Or type the number</label><div class="opts"><input class="input num" id="sc-num" inputmode="numeric" placeholder="8901058000290" style="flex:1"><button class="btn accent fit" data-sc-go>Look up</button></div></div>
+    <p class="hint">Looks the barcode up in Open Food Facts, a free public food database. Only the barcode number is sent.</p>`);
   const msg = (t) => { const m = $('#sc-msg', sh); if (m) m.textContent = t; };
   sheetStack.at(-1).onClose = () => stop?.();
   const found = async (code) => {
@@ -2475,7 +2377,7 @@ function scanSheet(day) {
       closeSheet();
       if (food) {
         food.id = `my:${S.uid()}`; state.health.foods.push(food); S.save(state);
-        toast(`${food.name}${food.brand ? ` · ${food.brand}` : ''}`);
+        toast(`${food.name}${food.brand ? `, ${food.brand}` : ''}`);
         return amountSheet(food, { day });
       }
       createFoodSheet({ name: prod?.product_name || '', brand: (prod?.brands || '').split(',')[0], barcode: code, source: 'scanned' }, { note: prod ? 'This product is listed but has no nutrition numbers. Read the label to fill them in.' : 'This barcode isn’t in the database yet. Read the label once and it’s saved for next time.', onSaved: (f) => amountSheet(f, { day }) });
@@ -2499,37 +2401,23 @@ function scanSheet(day) {
 }
 
 // ---------------------------------------------------------------- meals you make
-function recipesSheet(day) {
-  const rs_ = state.health.recipes;
-  const sh = openSheet('Your meals', `
-    ${rs_.length ? `<div class="list">${rs_.map((r) => { const f = recipeFood(r); return `<div class="row" style="cursor:default"><div class="ic">🥘</div><div class="mid"><div class="t">${esc(r.name)}</div><div class="s">${kcal(f.n.kcal)} a serving · ${r.items.length} items${r.servings > 1 ? ` · makes ${r.servings}` : ''}</div></div><button class="btn sm ghost" data-rc-edit="${r.id}">Edit</button><button class="btn sm accent" data-rc-log="${r.id}">Log</button></div>`; }).join('')}</div>`
-      : '<p class="lead" style="margin-top:0">Build a dish once from its ingredients, like fried rice with rice, oil, egg and veg, and log it in one tap after that.</p>'}
-    <div class="btn-row"><button class="btn accent" data-rc-new>+ New meal</button></div>`);
-  sh.addEventListener('click', (ev) => {
-    const l = ev.target.closest('[data-rc-log]'), e = ev.target.closest('[data-rc-edit]');
-    if (l) { const r = rs_.find((x) => x.id === l.dataset.rcLog); amountSheet(recipeFood(r), { day }); }
-    if (e) { closeSheet(); recipeSheet(rs_.find((x) => x.id === e.dataset.rcEdit)); }
-    if (ev.target.closest('[data-rc-new]')) { closeSheet(); recipeSheet(); }
-  });
-}
-
 function recipeSheet(existing) {
   const r = existing ? JSON.parse(JSON.stringify(existing)) : { id: S.uid(), name: '', servings: 1, items: [] };
   const body = () => {
     const t = N.totals(r.items); const k = Math.max(1, Number(r.servings) || 1);
-    return `<div class="field" style="margin-top:0"><label class="eyebrow" for="rc-name">Name</label><input class="input" id="rc-name" value="${esc(r.name)}" placeholder="Fried rice, protein shake…"></div>
-      <div class="field"><label class="eyebrow" for="rc-k">Makes</label><div class="amount-box"><input id="rc-k" class="num" inputmode="numeric" value="${r.servings}" style="font-size:20px"><span class="faint" style="font-size:14px;padding-right:6px">serving${k === 1 ? '' : 's'}</span></div></div>
-      <div class="section-head"><h2>Ingredients</h2><button class="link" data-rc-add>+ Add</button></div>
-      ${r.items.length ? `<div class="list">${r.items.map((it, i) => `<div class="row" style="cursor:default"><div class="mid"><div class="t">${esc(it.name)}</div><div class="s">${esc(it.amount || '')}</div></div><div class="amt">${kcal(it.kcal)}</div><button class="btn sm danger" data-rc-rm="${i}" aria-label="Remove">${I.trash}</button></div>`).join('')}</div>` : '<p class="faint" style="font-size:13.5px;margin:0 4px">Add each ingredient with how much went in.</p>'}
-      ${r.items.length ? `<div class="card" style="margin-top:12px"><div class="kc-row"><div><div class="eyebrow">Per serving</div><div class="h-big num">${nf0.format(Math.round(t.kcal / k))}<small>kcal</small></div></div><div class="eaten"><span class="eyebrow">Whole dish</span><b class="num">${nf0.format(t.kcal)}</b></div></div><p class="faint" style="font-size:13px;margin:8px 0 0">P ${g1(t.p / k)} g · C ${g1(t.c / k)} g · F ${g1(t.f / k)} g a serving</p></div>` : ''}
-      <div class="btn-row">${existing ? `<button class="btn danger" data-rc-del style="flex:0 0 auto;width:auto;padding:16px 20px" aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-rc-save>Save meal</button></div>`;
+    return `<div class="field"><label class="eyebrow" for="rc-name">Name</label><input class="input" id="rc-name" value="${esc(r.name)}" placeholder="Fried rice, protein shake…"></div>
+      <div class="field"><label class="eyebrow" for="rc-k">Makes</label><div class="amount-box"><input id="rc-k" class="num" inputmode="numeric" value="${r.servings}"><span class="unit">serving${k === 1 ? '' : 's'}</span></div></div>
+      <div class="section-head"><h2>Ingredients</h2><button class="link" data-rc-add>Add</button></div>
+      ${r.items.length ? `<div class="list">${r.items.map((it, i) => `<div class="row"><div class="mid"><div class="t">${esc(it.name)}</div><div class="s">${esc(howMuch(it.amount))}</div></div><div class="amt">${kcal(it.kcal)}</div><button class="btn sm danger" data-rc-rm="${i}" aria-label="Remove">${I.trash}</button></div>`).join('')}</div>` : '<p class="hint">Add each ingredient with how much went in.</p>'}
+      ${r.items.length ? `<div class="card" style="margin-top:12px"><div class="kc-row"><div><div class="eyebrow">Per serving</div><div class="h-big num">${nf0.format(Math.round(t.kcal / k))}<small>kcal</small></div></div><div class="eaten"><span class="eyebrow">Whole dish</span><b class="num">${nf0.format(t.kcal)}</b></div></div><p class="hint">${g1(t.p / k)} g protein, ${g1(t.c / k)} g carbs, ${g1(t.f / k)} g fat</p></div>` : ''}
+      <div class="btn-row stick">${existing ? `<button class="btn danger fit" data-rc-del aria-label="Delete">${I.trash}</button>` : ''}<button class="btn accent" data-rc-save>Save meal</button></div>`;
   };
   const sh = openSheet(existing ? 'Edit meal' : 'New meal', body());
   const el = $('.sheet-body', sh);
   const pull = () => { r.name = $('#rc-name', sh).value.trim(); r.servings = Math.max(1, Math.round(Number($('#rc-k', sh).value) || 1)); };
   sh.addEventListener('click', async (ev) => {
-    if (ev.target.closest('[data-rc-add]')) { pull(); pickFood({ mode: 'build', onPick: (item) => { r.items.push(item); el.innerHTML = body(); } }); return; }
-    const rm = ev.target.closest('[data-rc-rm]'); if (rm) { pull(); r.items.splice(Number(rm.dataset.rcRm), 1); el.innerHTML = body(); return; }
+    if (ev.target.closest('[data-rc-add]')) { pull(); pickFood({ mode: 'build', onPick: (item) => { r.items.push(item); setHTML(el, body()); } }); return; }
+    const rm = ev.target.closest('[data-rc-rm]'); if (rm) { pull(); r.items.splice(Number(rm.dataset.rcRm), 1); setHTML(el, body()); return; }
     if (ev.target.closest('[data-rc-del]')) { if (await ask('Delete this meal?', 'Days you already logged it keep their calories.', 'Delete', true)) { state.health.recipes = state.health.recipes.filter((x) => x.id !== r.id); S.save(state); closeSheet(); toast('Meal deleted'); render(); } return; }
     if (!ev.target.closest('[data-rc-save]')) return;
     pull();
@@ -2545,9 +2433,9 @@ function breakdownSheet(d) {
   const meals = state.health.days[d]?.meals || []; const t = N.totals(meals); const tg = TG();
   const goal = { kcal: H.goalOf(state.health.days[d], state.health.days[d]?.rules || H.rulesFor(state.health, d)), p: tg?.protein, c: tg?.carbs, f: tg?.fat, fib: tg?.fibre, sug: tg?.sugarMax, na: tg?.sodiumMax };
   const missing = meals.filter((m) => m.p == null).length;
-  openSheet(`Breakdown · ${fmtDay(d)}`, `
-    <div class="card" style="padding:4px 18px">${N.NUTRIENTS.map(([k, l, u]) => { const cap = k === 'sug' || k === 'na'; const over = goal[k] && t[k] > goal[k]; return `<div class="line-item"><div class="grow"><div class="t">${l}</div><div class="track" style="margin-top:8px"><i style="width:${goal[k] ? Math.min(100, (t[k] / goal[k]) * 100) : 0}%;${over && cap ? 'background:var(--neg)' : ''}"></i></div></div><div class="num" style="font-weight:650;text-align:right;min-width:96px">${g1(t[k])} <span class="faint" style="font-weight:500">/ ${goal[k] ?? '—'}${cap ? ' max' : ''} ${u}</span></div></div>`; }).join('')}</div>
-    ${missing ? `<p class="faint" style="font-size:12.5px;margin:10px 2px 0">${missing} item${missing === 1 ? ' was' : 's were'} added with calories only, so macros are a little under.</p>` : ''}
+  openSheet(d === lifeToday() ? 'Breakdown' : `Breakdown for ${fmtDay(d)}`, `
+    <div class="card lines">${N.NUTRIENTS.map(([k, l, u]) => { const cap = k === 'sug' || k === 'na'; const over = goal[k] && t[k] > goal[k]; return `<div class="line-item"><div class="grow"><div class="t">${l}</div><div class="track" style="margin-top:8px"><i style="width:${goal[k] ? Math.min(100, (t[k] / goal[k]) * 100) : 0}%;${over && cap ? 'background:var(--neg)' : ''}"></i></div></div><div class="num val">${nf0.format(Math.round(t[k] || 0))} <span class="faint">/ ${goal[k] ? nf0.format(Math.round(goal[k])) : '—'} ${u}${cap ? ' max' : ''}</span></div></div>`; }).join('')}</div>
+    ${missing ? `<p class="hint">${missing} item${missing === 1 ? ' was' : 's were'} added with calories only, so macros are a little under.</p>` : ''}
     <div class="btn-row"><button class="btn accent" data-act="close-sheet">Done</button></div>`);
 }
 
@@ -2567,28 +2455,25 @@ document.addEventListener('click', (ev) => {
       ask(`Delete ${f.name}?`, 'Days you already logged it keep their calories.', 'Delete', true).then((yes) => { if (yes) { state.health.foods = state.health.foods.filter((x) => x.id !== f.id); S.save(state); render(); toast('Deleted'); } });
       break;
     }
-    case 'h-scan': scanSheet(d); break;
-    case 'h-label': labelFlow(d); break;
-    case 'h-recipes': recipesSheet(d); break;
     case 'h-breakdown': breakdownSheet(d); break;
     case 'h-water': {
       const w = state.health.water; const list = (w[d] ||= []);
       if (el.dataset.ml === 'undo') list.pop(); else list.push(Number(el.dataset.ml));
-      S.save(state); render(); break;
+      S.save(state); render(); sendSoon(); break;
     }
     case 'h-weights': weightsSheet(); break;
     case 'h-start': startSheet(); break;
     case 'h-energy': energySheet(el.dataset.d || lifeToday()); break;
     case 'h-goal': goalSheet(); break;
-    case 'h-food-quick': foodSheet(el.dataset.d || lifeToday()); break;
     case 'h-weigh': {
       const kg = Number(($('#h-wkg')?.value || '').replace(',', '.'));
       if (!(kg >= 25 && kg <= 300)) { warn('Enter your weight in kg'); break; }
+      $('#h-wkg').value = '';
       const h = state.health; const t = lifeToday(); const ex = h.weights.find((x) => x.date === t);
       if (ex) ex.kg = kg; else h.weights.push({ date: t, kg });
       if (h.profile) { h.profile.weightKg = kg; const tg = TG(); if (h.autoGoal !== false && tg) { h.calorieGoal = tg.target; if (h.days[t]) delete h.days[t].rules; } }
       if (syncPlanGoal() && h.days[t]) delete h.days[t].rules;
-      healthCommit(`${kg} kg logged${h.profile ? ` · target ${kcal(h.calorieGoal)}` : ''}`);
+      healthCommit(`${kg} kg logged${h.profile ? `, target ${kcal(h.calorieGoal)}` : ''}`);
       break;
     }
   }
@@ -2603,6 +2488,7 @@ const trainDay = () => ui.tday || lifeToday();
 const exOf = (id) => E.exerciseById(id, TR().custom);
 const bodyKg = () => latestWeight() || 70;
 const STATUS = { present: ['Present', 'pos'], absent: ['Absent', 'neg'], injury: ['Injury', 'warn'], rest: ['Rest', ''], unmarked: ['Not marked', ''], planned: ['Planned', ''], before: ['Before you started', ''] };
+const ST_ICON = { present: I.check, absent: I.x, unmarked: I.x, injury: I.plaster, rest: I.minus };
 const tBtnRow = (html) => `<div class="h-btns">${html}</div>`;
 
 function trainView() {
@@ -2611,114 +2497,111 @@ function trainView() {
   const pd = T.planFor(t, d), st = T.dayStatus(t, state.health.days[d], d, now), s = t.sessions[d];
   const nav = `<div class="h-nav">
     <button class="icon-btn" data-act="t-shift" data-n="-1" aria-label="Previous day">${I.back}</button>
-    <div class="when"><b>${esc(fmtDay(d))}</b><span>${esc(C.parseDate(d).toLocaleDateString('en-IN', { weekday: 'long' }))}</span></div>
+    <div class="when"><b>${esc(fmtDay(d))}</b><span>${dayLine(d)}</span></div>
     <button class="icon-btn fwd" data-act="t-shift" data-n="1" aria-label="Next day" ${d >= C.addDays(now, 6) ? 'disabled' : ''}>${I.back}</button></div>`;
   const future = d > now, rest = T.isRest(pd), hurt = !!state.health.days[d]?.injury;
   const att = future ? '' : `<div class="t-att" role="group" aria-label="Attendance">
-      <button class="dchip ${st === 'present' ? 'on pos' : ''}" data-act="t-att" data-v="present" data-d="${d}">✓ Present</button>
-      ${hurt ? '' : `<button class="dchip ${st === 'absent' ? 'on neg' : ''}" data-act="t-att" data-v="absent" data-d="${d}">✗ Absent</button>`}
-      <button class="dchip ${hurt ? 'on' : ''}" aria-pressed="${hurt}" data-act="h-injury" data-d="${d}">🩹 Injured</button></div>`;
+      <button class="dchip ${st === 'present' ? 'on' : ''}" aria-pressed="${st === 'present'}" data-act="t-att" data-v="present" data-d="${d}">Present</button>
+      ${hurt ? '' : `<button class="dchip ${st === 'absent' ? 'on' : ''}" aria-pressed="${st === 'absent'}" data-act="t-att" data-v="absent" data-d="${d}">Absent</button>`}
+      <button class="dchip ${hurt ? 'on' : ''}" aria-pressed="${hurt}" data-act="h-injury" data-d="${d}">Injured</button></div>`;
   const n = (s ? s.items : pd.exercises).length, count = `${n} exercise${n === 1 ? '' : 's'}`, every = T.DAYS.find((x) => x[0] === T.weekday(d))[1];
-  const head = `<section class="card t-head ${hurt ? 'inj' : ''}"><div class="eyebrow">${hurt ? '🩹 Injury day · ' : ''}${future ? 'Coming up' : rest ? 'Planned' : d === now ? "Today's plan" : 'Plan'}</div>
-    <div class="t-big">${esc(T.focusLabel(pd))}</div>
-    <div class="s faint">${st === 'absent' ? 'Marked absent.' : st === 'present' ? 'Marked present.' : rest ? 'Recover: walk, stretch, sleep.' : hurt ? `${count}. Train only if it feels okay: a day off won't count as absent.` : future && s ? `${count}, changed for this day only` : count}</div>${att}</section>`;
+  const line = rest ? 'Walk, stretch, sleep' : hurt ? `Injury day. Train only if it feels okay, a day off isn’t an absence.` : future && s ? `${count}, changed for this day only` : count;
+  const starts = future ? tBtnRow(`<button class="btn accent" data-act="t-start" ${rest ? 'data-empty="1"' : ''}>${rest ? 'Add a workout' : 'Edit this day'}</button><button class="btn" data-act="t-planday" data-w="${T.weekday(d)}">Edit every ${every}</button>`)
+    : st === 'absent' ? '' : tBtnRow(rest ? '<button class="btn" data-act="t-start" data-empty="1">Train anyway</button>' : `<button class="btn accent" data-act="t-start">Start workout</button><button class="btn" data-act="t-planday" data-w="${T.weekday(d)}">Edit plan</button>`);
+  const head = `<section class="card t-head"><div class="t-big">${esc(T.focusLabel(pd))}</div><div class="s">${line}</div>${att}${s ? '' : starts}</section>`;
   if (!s) {
     if (st === 'absent') return nav + head;
     const list = pd.exercises.map((id) => { const ex = exOf(id), last = T.lastPerformance(t, id, d), kind = T.logKind(ex);
-      return `<div class="row" style="cursor:default"><div class="ic">${I.dumbbell}</div><div class="mid"><div class="t">${esc(ex?.name || id)}</div><div class="s">${last ? `Last ${esc(fmtDay(last.date))}: ${esc(kind === 'cardio' ? `${last.min || 0} min` : T.setLine(last.sets, kind))}` : esc(T.muscleLabel(ex?.muscle))}</div></div></div>`; }).join('');
-    return `${nav}${head}
-      ${list ? `<div class="list" style="margin-top:12px">${list}</div>` : ''}
-      ${future ? tBtnRow(`<button class="btn accent" data-act="t-start" ${rest ? 'data-empty="1"' : ''}>${rest ? 'Add a workout' : 'Edit this day'}</button><button class="btn ghost" data-act="t-planday" data-w="${T.weekday(d)}">Edit every ${every}</button>`) : tBtnRow(rest ? `<button class="btn ghost" data-act="t-start" data-empty="1">Train anyway</button>` : `<button class="btn accent" data-act="t-start">Start workout</button><button class="btn ghost" data-act="t-planday" data-w="${T.weekday(d)}">Edit plan</button>`)}`;
+      return `<div class="row"><div class="mid"><div class="t">${esc(ex?.name || id)}</div><div class="s">${last ? `Last ${esc(fmtDay(last.date))}: ${esc(kind === 'cardio' ? `${last.min || 0} min` : T.setLine(last.sets, kind))}` : esc(T.muscleLabel(ex?.muscle))}</div></div></div>`; }).join('');
+    return `${nav}${head}${list ? `<div class="list">${list}</div>` : ''}`;
   }
   if (future) { // set up ahead: same cards, but nothing to tick yet
     return `${nav}${head}${s.items.map((it, i) => exCard(it, i, d, true)).join('')}
-      ${tBtnRow(`<button class="btn accent" data-act="t-add">${I.plus} Add exercise</button><button class="btn ghost" data-act="t-unplan">Back to my plan</button>`)}`;
+      ${tBtnRow(`<button class="btn accent" data-act="t-add">${I.plus} Add exercise</button><button class="btn" data-act="t-unplan">Back to my plan</button>`)}`;
   }
   const ss = T.sessionStats(t, s, bodyKg()), prs = T.personalRecords(t, d);
   const sum = `<section class="card t-sum"><div class="tg-grid">
       <div><span>Sets</span><b class="num">${ss.sets}</b></div><div><span>Lifted</span><b class="num">${nf0.format(ss.volume)} kg</b></div>
-      <div><span>Time</span><b class="num">~${ss.minutes} min</b></div><div><span>Burned</span><b class="num">~${nf0.format(ss.kcal)} kcal</b></div>
-      <div><span>Exercises</span><b class="num">${ss.exercises}/${s.items.length}</b></div><div><span>Records</span><b class="num">${prs.length}</b></div></div>
-    ${prs.length ? `<p class="t-pr">🏆 New best: ${prs.map((p) => esc(`${p.name} ${p.top.kg} kg × ${p.top.reps}`)).join(', ')}</p>` : ''}
-    <p class="faint" style="font-size:12px;margin:8px 0 0">Time and calories are estimates (MET × your weight × time).</p></section>`;
-  return `${nav}${head}${sum}${s.items.map((it, i) => exCard(it, i, d)).join('')}
-    ${tBtnRow(`<button class="btn ghost" data-act="t-add">${I.plus} Add exercise</button>${s.finished ? '' : `<button class="btn accent" data-act="t-finish">Finish workout</button>`}`)}`;
+      <div><span>Burned, about</span><b class="num">${nf0.format(ss.kcal)} kcal</b></div></div>
+    ${prs.length ? `<p class="t-pr">New best: ${prs.map((p) => esc(`${p.name} ${p.top.kg} kg × ${p.top.reps}`)).join(', ')}</p>` : ''}</section>`;
+  return `${nav}${head}${s.finished ? sum : ''}${s.items.map((it, i) => exCard(it, i, d)).join('')}${s.finished ? '' : sum}
+    ${tBtnRow(`<button class="btn" data-act="t-add">${I.plus} Add exercise</button>${s.finished ? '' : `<button class="btn accent" data-act="t-finish">Finish workout</button>`}`)}`;
 }
 
 function exCard(item, i, d, ahead = false) {
   const t = TR(), ex = exOf(item.ex), kind = T.logKind(ex), last = T.lastPerformance(t, item.ex, d), st = T.itemStats(item, ex);
   const inp = (j, f, label, val) => `<label class="t-in"><input class="num" inputmode="decimal" enterkeyhint="next" value="${val ?? ''}" placeholder="–" data-ti="${i}" data-ts="${j}" data-tf="${f}" aria-label="${label}"><span>${label}</span></label>`;
-  const lastTxt = last ? ` · last: ${kind === 'cardio' ? `${last.min || 0} min${last.km ? `, ${last.km} km` : ''}` : T.setLine(last.sets, kind)}` : '';
+  const lastTxt = last ? `, last ${kind === 'cardio' ? `${last.min || 0} min${last.km ? `, ${last.km} km` : ''}` : T.setLine(last.sets, kind)}` : '';
   const head = `<div class="t-ex-head"><div class="mid"><div class="t">${esc(ex?.name || 'Exercise')}</div><div class="s">${esc(T.muscleLabel(ex?.muscle))}${esc(lastTxt)}</div></div>
     <button class="x" data-act="t-rmex" data-i="${i}" aria-label="Remove exercise">${I.x}</button></div>`;
   if (kind === 'cardio') {
-    return `<section class="card t-ex ${item.done ? 'done' : ''}">${head}<div class="t-cardio">${inp(-1, 'min', 'min', item.min)}${ex?.type === 'cardio' ? inp(-1, 'km', 'km', item.km) : ''}${inp(-1, 'kcal', 'kcal (optional)', item.kcal)}</div>
-      ${ahead ? '' : `<button class="dchip ${item.done ? 'on pos' : ''}" data-act="t-done" data-i="${i}" data-s="-1" style="margin-top:10px">✓ Done</button>`}</section>`;
+    return `<section class="card t-ex" data-id="${esc(item.ex)}">${head}<div class="t-cardio">${inp(-1, 'min', 'min', item.min)}${ex?.type === 'cardio' ? inp(-1, 'km', 'km', item.km) : ''}${inp(-1, 'kcal', 'kcal (optional)', item.kcal)}</div>
+      ${ahead ? '' : `<button class="dchip ${item.done ? 'on' : ''}" data-act="t-done" data-i="${i}" data-s="-1">Done</button>`}</section>`;
   }
   const cols = kind === 'timed' ? [['sec', 'sec']] : kind === 'bodyweight' ? [['reps', 'reps'], ['kg', '+kg']] : [['kg', 'kg'], ['reps', 'reps']];
   const rows = (item.sets || []).map((s, j) => `<div class="t-set ${s.done ? 'done' : ''} ${ahead ? 'ahead' : ''}" style="--c:${cols.length}"><span class="n">${j + 1}</span>${cols.map(([f, l]) => inp(j, f, l, s[f])).join('')}
       ${ahead ? '' : `<button class="t-tick ${s.done ? 'on' : ''}" data-act="t-done" data-i="${i}" data-s="${j}" aria-label="Set ${j + 1} done">${I.check}</button>`}
       <button class="t-del" data-act="t-rmset" data-i="${i}" data-s="${j}" aria-label="Remove set ${j + 1}">${I.x}</button></div>`).join('');
-  const stat = st.sets ? `${st.sets} set${st.sets === 1 ? '' : 's'}${st.volume ? ` · ${nf0.format(st.volume)} kg` : ''}${st.best ? ` · best ≈ ${st.best} kg 1RM` : ''}` : ahead ? `${item.sets.length} set${item.sets.length === 1 ? '' : 's'} planned` : 'Tick a set when you finish it';
-  return `<section class="card t-ex ${st.done ? 'done' : ''}">${head}<div class="t-sets">${rows}</div>
-    <div class="t-ex-foot"><button class="link" data-act="t-addset" data-i="${i}">+ Add set</button><span class="faint">${esc(stat)}</span></div></section>`;
+  const stat = st.volume ? `${nf0.format(st.volume)} kg lifted` : ahead || st.sets || i ? '' : 'Tick each set as you finish it';
+  return `<section class="card t-ex" data-id="${esc(item.ex)}">${head}<div class="t-sets">${rows}</div>
+    <div class="t-ex-foot"><button class="link" data-act="t-addset" data-i="${i}">Add set</button><span>${esc(stat)}</span></div></section>`;
 }
 
 function tplanView() {
   const t = TR(), now = lifeToday(), wd = T.weekday(now);
   const rows = T.DAYS.map(([w, name]) => { const pd = t.plan[w] || { focus: [], exercises: [] };
-    const same = T.twinDays(t.plan, w).filter((x) => T.sameExercises(t.plan[x], pd)).map((x) => T.DAYS.find((q) => q[0] === x)[1].slice(0, 3)).join(' & ');
     return `<button class="row ${w === wd ? 'today' : ''}" data-act="t-planday" data-w="${w}"><div class="ic t-dayic">${name.slice(0, 3)}</div>
-      <div class="mid"><div class="t">${esc(name)}${w === wd ? ' <span class="tag ok">today</span>' : ''}${same ? ` <span class="tag">same as ${same}</span>` : ''}</div><div class="s">${esc(T.focusLabel(pd))}${T.isRest(pd) ? '' : ` · ${pd.exercises.length} exercises`}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
-  return `<div class="section-head" style="margin-top:4px"><h2>Your week</h2></div>
+      <div class="mid"><div class="t">${esc(name)}${w === wd ? '<span class="tag">today</span>' : ''}</div><div class="s">${esc(T.focusLabel(pd))}${T.isRest(pd) ? '' : `, ${pd.exercises.length} exercises`}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
+  return `<div class="section-head first"><h2>Your week</h2></div>
     <div class="list">${rows}</div>
-    <p class="faint" style="font-size:12.5px;margin:12px 4px 0">Tap a day to change its muscles and exercises. To change one date only, open it in Today with the arrows. ${E.EXERCISES.length} exercises built in: weights, bodyweight, cardio, functional, yoga and mobility.</p>
-    ${tBtnRow(`<button class="btn ghost" data-act="t-reset">Reset to my split</button><button class="btn ghost" data-act="t-progress">Exercise progress</button>`)}`;
+    <p class="hint">Tap a day to change it every week. To change one date only, open it in Today.</p>
+    ${tBtnRow(`<button class="btn" data-act="t-reset">Reset to my split</button><button class="btn" data-act="t-progress">Exercise progress</button>`)}`;
 }
 
 function thistView() {
   const t = TR(), now = lifeToday(), hd = state.health.days, ws = T.weekStart(now);
   const week = Array.from({ length: 7 }, (_, k) => T.addDay(ws, k)).map((d, k) => { const st = T.dayStatus(t, hd[d], d, now);
-    return `<button class="t-pill ${st} ${d === now ? 'now' : ''}" data-act="t-open" data-d="${d}" aria-label="${esc(fmtDay(d))}: ${STATUS[st][0]}"><b>${'MTWTFSS'[k]}</b><i>${st === 'present' ? '✓' : st === 'absent' ? '✗' : st === 'injury' ? '🩹' : st === 'rest' ? '–' : '·'}</i></button>`; }).join('');
+    return `<button class="t-pill ${st} ${d === now ? 'now' : ''}" data-act="t-open" data-d="${d}" aria-label="${esc(fmtDay(d))}: ${STATUS[st][0]}"><b>${'MTWTFSS'[k]}</b><i>${ST_ICON[st] || ''}</i></button>`; }).join('');
   const m0 = `${C.monthKey(now)}-01`, ms = T.attendanceSummary(t, hd, m0, now, now);
   const monthSessions = Object.keys(t.sessions).filter((d) => d >= m0 && d <= now && T.sessionStats(t, t.sessions[d], bodyKg()).exercises);
   const lifted = monthSessions.reduce((sum, d) => sum + T.sessionStats(t, t.sessions[d], bodyKg()).volume, 0);
   const days = [...new Set([...Object.keys(t.sessions), ...Object.keys(t.attendance)])].filter((d) => d <= now).sort().reverse().slice(0, 40);
   const rows = days.map((d) => { const s = t.sessions[d], st = T.dayStatus(t, hd[d], d, now), ss = s ? T.sessionStats(t, s, bodyKg()) : null, pr = s ? T.personalRecords(t, d).length : 0;
-    return `<button class="row" data-act="t-open" data-d="${d}"><div class="ic t-st ${st}">${st === 'present' ? '✓' : st === 'absent' ? '✗' : st === 'injury' ? '🩹' : '·'}</div>
-      <div class="mid"><div class="t">${esc(fmtDay(d))} · ${esc(T.dayLabel(t, d))}</div><div class="s">${ss && ss.sets ? `${ss.exercises} exercises · ${ss.sets} sets · ${nf0.format(ss.volume)} kg` : STATUS[st][0]}${pr ? ` · 🏆 ${pr}` : ''}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
-  return `<div class="section-head" style="margin-top:4px"><h2>This week</h2></div><div class="t-week">${week}</div>
-    <div class="eyebrow" style="margin:18px 4px 0">This month</div>
-    <div class="stats" style="margin-top:8px">
+    return `<button class="row" data-act="t-open" data-d="${d}"><div class="ic t-st ${st}">${ST_ICON[st] || I.minus}</div>
+      <div class="mid"><div class="t">${esc(T.dayLabel(t, d))}</div><div class="s">${esc(fmtDay(d))}, ${ss && ss.sets ? `${ss.sets} set${ss.sets === 1 ? '' : 's'}, ${nf0.format(ss.volume)} kg` : STATUS[st][0].toLowerCase()}${pr ? `, ${pr} new best` : ''}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
+  return `<div class="section-head first"><h2>This week</h2></div><div class="t-week">${week}</div>
+    <div class="section-head"><h2>This month</h2></div>
+    <div class="stats">
       <div class="stat"><div class="eyebrow">Present</div><div class="v pos">${ms.present}</div></div>
       <div class="stat"><div class="eyebrow">Absent</div><div class="v neg">${ms.absent + ms.unmarked}</div></div>
       <div class="stat"><div class="eyebrow">Injury</div><div class="v">${ms.injury}</div></div></div>
-    <p class="faint" style="font-size:12.5px;margin:8px 4px 0">${monthSessions.length} workout${monthSessions.length === 1 ? '' : 's'} · ${nf0.format(lifted)} kg lifted this month. Training days you didn't mark count as absent.</p>
-    ${tBtnRow(`<button class="btn ghost" data-act="t-progress">${I.sparkle} Exercise progress</button>`)}
-    ${rows ? `<div class="section-head"><h2>Past days</h2></div><div class="list">${rows}</div>` : '<div class="empty"><b>No workouts yet</b>Start one from Today.</div>'}`;
+    <p class="hint">${nf0.format(lifted)} kg lifted this month. Training days you don’t mark count as absent.</p>
+    ${tBtnRow('<button class="btn" data-act="t-progress">Exercise progress</button>')}
+    ${rows ? `<div class="section-head"><h2>Past days</h2></div><div class="list flat">${rows}</div>` : '<div class="empty"><b>No workouts yet</b>Start one from Today.</div>'}`;
 }
 
 /** Search and pick an exercise: by name, muscle or type. */
-function pickExercise(onPick, { title = 'Add exercise' } = {}) {
+function pickExercise(onPick, { title = 'Add exercise', first = [] } = {}) {
   let q = '', muscle = null, type = null;
   const MUS = [['chest', 'Chest'], ['back', 'Back'], ['shoulders', 'Shoulders'], ['biceps', 'Biceps'], ['triceps', 'Triceps'], ['legs', 'Legs'], ['core', 'Core'], ['full', 'Full body'], ['cardio', 'Cardio']];
   const TYP = [['weights', 'Weights'], ['bodyweight', 'Bodyweight'], ['cardio', 'Cardio'], ['functional', 'Functional'], ['mobility', 'Yoga']];
   const content = () => {
     const muscles = muscle ? E.GROUPS[muscle].muscles : null;
-    const res = E.searchExercises(q, { custom: TR().custom, muscles, type, limit: 120 });
-    return `<div class="chips wrap" style="margin-top:12px">${MUS.map(([k, l]) => `<button class="chip ${muscle === k ? 'on' : ''}" data-tm="${k}">${l}</button>`).join('')}</div>
-      <div class="chips wrap" style="margin-top:8px">${TYP.map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-tt="${k}">${l}</button>`).join('')}</div>
-      ${res.length ? `<div class="list" style="margin-top:12px">${res.map((e) => `<button class="row" data-pick-ex="${esc(e.id)}"><div class="ic">${I.dumbbell}</div><div class="mid"><div class="t">${esc(e.name)}</div><div class="s">${esc([T.muscleLabel(e.muscle), E.TYPE_LABEL[e.type], e.equip !== 'none' ? e.equip : ''].filter(Boolean).join(' · '))}</div></div></button>`).join('')}</div>`
+    const res = first.length && !q && !muscle && !type ? first : E.searchExercises(q, { custom: TR().custom, muscles, type, limit: 40 });
+    return `<div class="chips" style="margin-top:12px">${MUS.map(([k, l]) => `<button class="chip ${muscle === k ? 'on' : ''}" data-tm="${k}">${l}</button>`).join('')}</div>
+      <div class="chips" style="margin-top:6px">${TYP.map(([k, l]) => `<button class="chip ${type === k ? 'on' : ''}" data-tt="${k}">${l}</button>`).join('')}</div>
+      ${res.length ? `<div class="list" style="margin-top:12px">${res.map((e) => `<button class="row" data-pick-ex="${esc(e.id)}"><div class="mid"><div class="t">${esc(e.name)}</div><div class="s">${esc([T.muscleLabel(e.muscle), ['none', 'other', ''].includes(e.equip) ? E.TYPE_LABEL[e.type]?.toLowerCase() : e.equip].filter((x, i, a) => x && x.toLowerCase() !== a[1 - i]?.toLowerCase()).join(', ') || E.TYPE_LABEL[e.type])}</div></div></button>`).join('')}</div>`
       : `<div class="empty"><b>No exercise called “${esc(q)}”</b>Add it as your own.</div>`}
-      ${tBtnRow(`<button class="btn ghost" data-t-own>${I.edit} Add “${esc(q || 'my own exercise')}”</button>`)}`;
+      ${tBtnRow(`<button class="btn" data-t-own>${I.edit} Add “${esc(q || 'my own exercise')}”</button>`)}`;
   };
   const sh = openSheet(title, `<div class="search-box">${I.search}<input id="tp-q" placeholder="Bench press, squat, running…" autocomplete="off" autocapitalize="off"></div><div id="tp-res">${content()}</div>`);
   const out = $('#tp-res', sh), inp = $('#tp-q', sh);
   if (FINE) setTimeout(() => inp.focus(), 300);
-  inp.addEventListener('input', () => { q = inp.value.trim(); out.innerHTML = content(); });
+  let wait = 0;
+  inp.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(() => { q = inp.value.trim(); setHTML(out, content()); }, 90); });
   sh.addEventListener('click', async (ev) => {
-    const m = ev.target.closest('[data-tm]'); if (m) { muscle = muscle === m.dataset.tm ? null : m.dataset.tm; out.innerHTML = content(); return; }
-    const ty = ev.target.closest('[data-tt]'); if (ty) { type = type === ty.dataset.tt ? null : ty.dataset.tt; out.innerHTML = content(); return; }
+    const m = ev.target.closest('[data-tm]'); if (m) { muscle = muscle === m.dataset.tm ? null : m.dataset.tm; setHTML(out, content()); return; }
+    const ty = ev.target.closest('[data-tt]'); if (ty) { type = type === ty.dataset.tt ? null : ty.dataset.tt; setHTML(out, content()); return; }
     const p = ev.target.closest('[data-pick-ex]'); if (p) { closeSheet(); onPick(p.dataset.pickEx); return; }
     if (ev.target.closest('[data-t-own]')) {
       const name = await prompt1('Your own exercise', 'Name', q, { placeholder: 'Cable Y-raise', ok: 'Next' }); if (!name) return;
@@ -2737,15 +2620,15 @@ function planDaySheet(w) {
   const offer = () => twins.length > 0 && [...pd.focus].sort().join() === muscles;
   const body = () => `<div class="eyebrow label" style="margin-top:0">Muscles</div>
     <div class="chips wrap">${Object.entries(E.GROUPS).map(([k, g]) => `<button class="chip ${pd.focus.includes(k) ? 'on' : ''}" data-pf="${k}">${g.label}</button>`).join('')}<button class="chip ${T.isRest(pd) ? 'on' : ''}" data-prest>Rest day</button></div>
-    <div class="section-head"><h2>Exercises</h2><button class="link" data-padd>+ Add</button></div>
-    ${pd.exercises.length ? `<div class="list">${pd.exercises.map((id, i) => `<div class="row" style="cursor:default"><div class="mid"><div class="t">${esc(exOf(id)?.name || id)}</div><div class="s">${esc(T.muscleLabel(exOf(id)?.muscle))}</div></div>
-        <button class="btn sm ghost" data-pmv="${i}:-1" aria-label="Move up" ${i ? '' : 'disabled'}>↑</button><button class="btn sm ghost" data-pmv="${i}:1" aria-label="Move down" ${i < pd.exercises.length - 1 ? '' : 'disabled'}>↓</button><button class="btn sm danger" data-prm="${i}" aria-label="Remove">${I.trash}</button></div>`).join('')}</div>`
-      : `<p class="faint" style="font-size:13.5px;margin:0 4px">${pd.focus.length ? 'No exercises yet. Add them, or fill in suggestions for these muscles.' : 'A rest day. Pick muscles to make it a training day.'}</p>`}
-    ${pd.focus.length ? `<button class="btn ghost" data-psug style="margin-top:12px">${I.sparkle} Suggest exercises for ${esc(T.focusLabel(pd))}</button>` : ''}
+    <div class="section-head"><h2>Exercises</h2><button class="link" data-padd>Add</button></div>
+    ${pd.exercises.length ? `<div class="list">${pd.exercises.map((id, i) => `<div class="row"><div class="mid"><div class="t">${esc(exOf(id)?.name || id)}</div><div class="s">${esc(T.muscleLabel(exOf(id)?.muscle))}</div></div>
+        <button class="mini" data-pmv="${i}:-1" aria-label="Move up" ${i ? '' : 'disabled'}>${I.up}</button><button class="mini" data-pmv="${i}:1" aria-label="Move down" ${i < pd.exercises.length - 1 ? '' : 'disabled'}>${I.down}</button><button class="mini" data-prm="${i}" aria-label="Remove">${I.x}</button></div>`).join('')}</div>`
+      : `<p class="hint">${pd.focus.length ? 'No exercises yet. Add them, or fill in suggestions for these muscles.' : 'A rest day. Pick muscles to make it a training day.'}</p>`}
+    ${pd.focus.length ? `<button class="btn" data-psug style="margin-top:12px">Suggest exercises for ${esc(T.focusLabel(pd))}</button>` : ''}
     ${offer() ? `<div class="check ${both ? 'on' : ''}" data-pboth style="margin-top:14px"><span class="box">${both ? I.check : ''}</span><div><div class="t">Save to ${esc(twinNames)} too</div><div class="s">Keeps your ${esc(T.focusLabel(pd))} days the same.</div></div></div>` : ''}
-    <div class="btn-row"><button class="btn accent" data-psave>Save ${esc(name)}${offer() && both ? ` & ${esc(twinNames)}` : ''}</button></div>`;
+    <div class="btn-row stick"><button class="btn accent" data-psave>Save ${esc(name)}${offer() && both ? ` & ${esc(twinNames)}` : ''}</button></div>`;
   const sh = openSheet(name, body()); const el = $('.sheet-body', sh);
-  const redraw = () => { const y = sh.scrollTop; el.innerHTML = body(); sh.scrollTop = y; };
+  const redraw = () => { setHTML(el, body()); };
   sh.addEventListener('click', (ev) => {
     const f = ev.target.closest('[data-pf]'); if (f) { const k = f.dataset.pf; pd.focus = pd.focus.includes(k) ? pd.focus.filter((x) => x !== k) : [...pd.focus, k]; return redraw(); }
     if (ev.target.closest('[data-prest]')) { pd.focus = []; pd.exercises = []; return redraw(); }
@@ -2770,8 +2653,8 @@ function progressSheet(id) {
   const pts = hist.map((h) => ({ date: h.date, kg: kind === 'cardio' ? h.min : h.best || h.top?.reps || 0 })).filter((p) => p.kg > 0);
   const what = kind === 'cardio' ? 'Minutes per session' : kind === 'weights' || kind === 'functional' ? 'Best estimated 1-rep max (kg)' : 'Best set (reps or kg)';
   openSheet(ex?.name || 'Progress', `
-    ${pts.length > 1 ? `<div class="card"><div class="eyebrow">${what}</div>${WC.weightChartSvg(pts, { max: 30 })}</div>` : '<p class="lead" style="margin-top:0">Log this exercise a couple of times to see a chart.</p>'}
-    ${hist.length ? `<div class="list" style="margin-top:12px">${hist.slice().reverse().slice(0, 30).map((h) => `<button class="row" data-act="t-open" data-d="${h.date}"><div class="mid"><div class="t">${esc(fmtDay(h.date))}</div><div class="s">${kind === 'cardio' ? `${h.min} min${h.km ? ` · ${h.km} km` : ''}` : `${h.sets} sets${h.top ? ` · top ${h.top.kg ? `${h.top.kg} kg × ` : ''}${h.top.reps}` : ''}${h.volume ? ` · ${nf0.format(h.volume)} kg` : ''}`}</div></div>${h.best ? `<div class="amt">${h.best} kg</div>` : ''}</button>`).join('')}</div>` : ''}
+    ${pts.length > 1 ? `<div class="card"><div class="eyebrow">${what}</div>${WC.weightChartSvg(pts, { max: 30 })}</div>` : '<p class="lead">Log this exercise a couple of times to see a chart.</p>'}
+    ${hist.length ? `<div class="list" style="margin-top:12px">${hist.slice().reverse().slice(0, 30).map((h) => `<button class="row" data-act="t-open" data-d="${h.date}"><div class="mid"><div class="t">${esc(fmtDay(h.date))}</div><div class="s">${kind === 'cardio' ? `${h.min} min${h.km ? `, ${h.km} km` : ''}` : `${h.sets} sets${h.top ? `, top ${h.top.kg ? `${h.top.kg} kg × ` : ''}${h.top.reps}` : ''}${h.volume ? `, ${nf0.format(h.volume)} kg` : ''}`}</div></div>${h.best ? `<div class="amt">${h.best} kg</div>` : ''}</button>`).join('')}</div>` : ''}
     <div class="btn-row"><button class="btn accent" data-act="close-sheet">Done</button></div>`);
 }
 
@@ -2793,15 +2676,15 @@ document.addEventListener('click', async (ev) => {
     case 't-unplan': { const day = trainDay(), was = t.sessions[day]; if (!was) break; delete t.sessions[day]; commit();
       toast(`${fmtDay(day)} is back to your plan`, { label: 'Undo', run: () => { t.sessions[day] = was; commit(); } }); break; }
     case 't-add': pickExercise((id) => { const ses = ensureSession(trainDay(), { empty: true }); if (!ses) return; ses.items.push(T.newItem(t, id, trainDay())); commit(`${exOf(id)?.name} added`); }); break;
-    case 't-addset': { const it = s?.items[i]; if (!it) break; const prev = it.sets.at(-1); it.sets.push({ kg: prev?.kg ?? null, reps: prev?.reps ?? null, sec: prev?.sec ?? null, done: false }); S.save(state); render(); break; }
-    case 't-rmset': { const it = s?.items[i]; if (!it) break; it.sets.splice(j, 1); S.save(state); render(); break; }
+    case 't-addset': { const it = s?.items[i]; if (!it) break; const prev = it.sets.at(-1); it.sets.push({ kg: prev?.kg ?? null, reps: prev?.reps ?? null, sec: prev?.sec ?? null, done: false }); S.save(state); render(); sendSoon(); break; }
+    case 't-rmset': { const it = s?.items[i]; if (!it) break; it.sets.splice(j, 1); S.save(state); render(); sendSoon(); break; }
     case 't-done': {
       const it = s?.items[i]; if (!it) break;
       if (j < 0) it.done = !it.done; else { const set = it.sets[j]; set.done = !set.done; if (set.done) X.play('success'); }
-      S.save(state); render(); break;
+      S.save(state); render(); sendSoon(); break;
     }
     case 't-rmex': {
-      if (!s) break; const [gone] = s.items.splice(i, 1); S.save(state); render();
+      if (!s) break; const [gone] = s.items.splice(i, 1); S.save(state); render(); sendSoon();
       toast(`${exOf(gone.ex)?.name || 'Exercise'} removed`, { label: 'Undo', run: () => { s.items.splice(i, 0, gone); commit(); } }); break;
     }
     case 't-finish': {
@@ -2809,7 +2692,7 @@ document.addEventListener('click', async (ev) => {
       if (!ss.sets && !ss.exercises) { warn('Tick at least one set first'); break; }
       s.finished = true; t.attendance[trainDay()] = 'present';
       const prs = T.personalRecords(t, trainDay());
-      commit(`Workout done: ${ss.sets} sets · ${nf0.format(ss.volume)} kg${prs.length ? ` · 🏆 ${prs.length} new best` : ''}`); break;
+      commit(`Workout done: ${ss.sets} set${ss.sets === 1 ? '' : 's'}, ${nf0.format(ss.volume)} kg${prs.length ? `, ${prs.length} new best` : ''}`); break;
     }
     case 't-att': {
       const v = el.dataset.v;
@@ -2818,18 +2701,23 @@ document.addEventListener('click', async (ev) => {
     }
     case 't-planday': planDaySheet(Number(el.dataset.w)); break;
     case 't-reset': if (await ask('Reset your week?', 'Monday chest & triceps, Tuesday back & biceps, Wednesday legs, Thursday chest & triceps, Friday back & biceps, Saturday shoulders & arms, Sunday rest. Your logged workouts stay.', 'Reset')) { t.plan = E.defaultPlan(); commit('Week reset to your split'); } break;
-    case 't-progress': pickExercise((id) => progressSheet(id), { title: 'Exercise progress' }); break;
+    case 't-progress': { // the ones you've done, latest first
+      const done = [...new Set(Object.keys(t.sessions).sort().reverse().flatMap((x) => t.sessions[x].items.map((it) => it.ex)))].map(exOf).filter(Boolean);
+      pickExercise((id) => progressSheet(id), { title: 'Exercise progress', first: done });
+    } break;
   }
 });
 document.addEventListener('t-add', () => { const b = document.createElement('button'); b.dataset.act = 't-add'; b.hidden = true; document.body.append(b); b.click(); b.remove(); });
-// typing a weight, reps, seconds or minutes saves it straight away (no redraw, so the keyboard stays up)
-document.addEventListener('change', (ev) => {
+// Typing a weight, reps, seconds or minutes keeps it as you type. It used to be kept only when the field was left, and on
+// iPhone ticking a set doesn't leave the field, so the number you had just typed could vanish.
+const saveSoon = Object.assign(() => { clearTimeout(saveSoon.t); saveSoon.t = setTimeout(saveSoon.now, 500); }, { t: null, now() { if (!saveSoon.t) return; clearTimeout(saveSoon.t); saveSoon.t = null; S.save(state); sendSoon(); } });
+document.addEventListener('input', (ev) => {
   const inp = ev.target.closest('[data-tf]'); if (!inp) return;
   const s = TR().sessions[trainDay()]; const it = s?.items[Number(inp.dataset.ti)]; if (!it) return;
   const raw = inp.value.replace(',', '.').trim(); const v = raw === '' ? null : Math.max(0, Number(raw) || 0);
   const j = Number(inp.dataset.ts);
   if (j < 0) it[inp.dataset.tf] = v; else if (it.sets[j]) it.sets[j][inp.dataset.tf] = v;
-  S.save(state);
+  saveSoon();
 });
 
 // ================================================================ PIN
@@ -2879,12 +2767,12 @@ function renderLock() {
   setTimeout(() => { if (el.isConnected && document.activeElement !== pad.input) { const sub = $('.sub', el); if (sub && sub.textContent === 'Enter passcode') sub.textContent = 'Tap to enter your passcode'; } }, 400);
 }
 function setPinFlow(done) {
-  const sh = openSheet('Set a passcode', `<div style="display:flex;flex-direction:column;align-items:center"><p class="lead" id="pin-msg">Choose 4 digits</p>${pinPad('sp')}</div>`);
+  const sh = openSheet('Set a passcode', `<div class="pin-set"><p class="lead" id="pin-msg">Choose 4 digits</p>${pinPad('sp')}</div>`);
   let first = null;
   const pad = wirePad(sh, 'sp', async (pin) => {
     if (!first) { first = pin; $('#pin-msg', sh).textContent = 'Enter it again'; return true; }
     if (pin !== first) { X.play('error'); first = null; $('#pin-msg', sh).textContent = "Didn't match. Choose 4 digits"; return false; }
-    state.settings.pinHash = await S.hashPin(pin); S.save(state); closeSheet(); toast('Passcode on. Tap the lock at the top to lock Balance any time.'); done?.(); return true;
+    state.settings.pinHash = await S.hashPin(pin); S.save(state); closeSheet(); toast('Passcode on'); done?.(); return true;
   });
   pad.focus(); // still inside the tap that opened the sheet, so the keyboard comes up
   sh.addEventListener('pointerdown', (e) => { if (e.target.closest('.pin-wrap')) pad.focus(); });
@@ -2920,7 +2808,7 @@ document.addEventListener('click', async (ev) => {
         const reg = await navigator.serviceWorker?.getRegistration();
         await reg?.update();
         // throw away the old offline copy so the reload can only get the new files
-        for (const k of await caches.keys()) await caches.delete(k);
+        for (const k of await caches.keys()) if (k.startsWith('ledger-')) await caches.delete(k);
         toast(`Updating to ${live || 'the latest version'}…`);
         setTimeout(() => location.reload(), 600);
       } catch { warn('Couldn’t reach the internet. Try again when you’re online.'); }
@@ -2935,20 +2823,19 @@ document.addEventListener('click', async (ev) => {
     }
     case 'dismiss-install': try { localStorage.setItem(hintKey, '1'); } catch { /* ignore */ } render(); break;
     case 'toggle-silent': state.settings.soundSilent = state.settings.soundSilent !== true; S.save(state); render(); X.play('success'); break;
-    case 'test-sound': X.play('coinIn'); setTimeout(() => X.play('coinOut'), 900); break;
     case 'toggle-sound': state.settings.sound = state.settings.sound === false; S.save(state); render(); X.play('success'); break;
     case 'close-sheet': if (!el.closest('.sheet-body') || el.classList.contains('btn')) closeSheet(); break;
     case 'safe-help': {
       const sf = C.safeToSpend(state);
       openSheet('Safe to spend', `<p class="lead">${sf.usedBudget ? `Your monthly budget, minus what you've already spent this month, split evenly over the ${sf.daysLeft} days left (today included).` : `Your balance at the start of today, split evenly over the ${sf.daysLeft} days left in the month (today included).`}</p>
-        <p class="lead">Spend less today and tomorrow's number goes up. ${sf.usedBudget ? '' : 'Set a monthly budget in Settings → Money & bills to plan around a fixed amount instead.'}</p>
-        <div class="btn-row"><button class="btn ghost" data-act="settings-page" data-page="money">Set a budget</button><button class="btn accent" data-act="close-sheet">Got it</button></div>`);
+        <p class="lead">Spend less today and tomorrow's number goes up. ${sf.usedBudget ? '' : 'Set a budget to plan around a fixed amount instead.'}</p>
+        <div class="btn-row"><button class="btn" data-act="settings-page" data-page="money">${sf.usedBudget ? 'Change budget' : 'Set a budget'}</button><button class="btn accent" data-act="close-sheet">Got it</button></div>`);
       break;
     }
     case 'transfer': transferSheet(); break;
     case 'new-account': await addTag('accounts'); break;
     case 'open-account': accountSheet(el.dataset.id); break;
-    case 'rename-account': await renameTag('accounts', el.dataset.id); closeSheet(); accountSheet(el.dataset.id); break;
+    case 'rename-account': await renameTag('accounts', el.dataset.id); swapNext = true; accountSheet(el.dataset.id); break;
     case 'delete-account': { const before = state.accounts.length; await removeTag('accounts', el.dataset.id); if (state.accounts.length < before) closeAllSheets(); break; }
     case 'new-person': await addTag('people'); break;
     case 'settle': {
@@ -2968,15 +2855,14 @@ document.addEventListener('click', async (ev) => {
       payFlow({ ...parsed, name: parsed.name || known?.name || '', personId: known?.id });
       break;
     }
-    case 'settings-page': closeAllSheets(); settingsPage(el.dataset.page); break;
-    case 'rewind': closeAllSheets(); openRewind(); break;
+    case 'settings-page': swapNext = sheetStack.length > 0; settingsPage(el.dataset.page); break;
+    case 'rewind': swapNext = sheetStack.length > 0; openRewind(); break;
     case 'onboard': {
       state.settings.openingCash = amtOf($('#w-cash').value);
       state.settings.openingBank = amtOf($('#w-bank').value);
       state.settings.onboarded = true; lastBalance = C.balances(state).total; commit('Your ledger is ready'); window.scrollTo(0, 0);
       break;
     }
-    case 'demo': swapState(S.demoState()); commit('Demo data loaded'); window.scrollTo(0, 0); break;
   }
 });
 // small taps for pickers, keys and tabs (bigger moments play their own sound)
@@ -2987,12 +2873,13 @@ document.addEventListener('click', (ev) => {
 }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetStack.length) closeSheet(); });
 // back gesture / back button: a hash that isn't a tab means the launcher
-const followHash = () => { const t = location.hash.slice(1); const next = TABS.includes(t) ? t : null; if (next !== ui.tab) { closeAllSheets(); ui.nav = next ? (ui.tab ? null : 'zoom-in') : 'zoom-out'; ui.pushed = !!next && !ui.tab; ui.tab = next; ui.hday = null; render(); window.scrollTo(0, 0); } };
+const followHash = () => { const t = location.hash.slice(1); const next = TABS.includes(t) ? t : null; if (next !== ui.tab) { closeAllSheets(); ui.pushed = !!next && !ui.tab; ui.tab = next; ui.hday = null; render(); window.scrollTo(0, 0); } };
 addEventListener('hashchange', followHash);
 addEventListener('popstate', followHash);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     ui.hiddenAt = Date.now();
+    saveSoon.now(); snapNow();
     if (sendTimer) sendNow({ leaving: true }); // logged something and left straight away
     // "Lock immediately": put the lock up as the app leaves, so the app switcher never shows your numbers
     if (state.settings.pinHash && Number(state.settings.lockAfter) === 0) { ui.locked = true; renderLock(); }
@@ -3068,11 +2955,18 @@ new MutationObserver((muts) => {
 // Track the visible area so sheets sit just above the keyboard instead of jumping under it.
 if (window.visualViewport) {
   const vv = window.visualViewport, root = document.documentElement.style;
+  let kb = -1, h = -1, queued = false;
   const fit = () => {
-    root.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))}px`);
-    root.setProperty('--vvh', `${Math.round(vv.height)}px`);
+    queued = false;
+    const gap = Math.round(innerHeight - vv.height - vv.offsetTop), k = gap > 60 ? gap : 0, vh = Math.round(vv.height); // small gaps are toolbars, not a keyboard
+    if (Math.abs(k - kb) < 3 && Math.abs(vh - h) < 3) return; // this fires on every scroll frame; ignore the wobble
+    kb = k; h = vh;
+    root.setProperty('--kb', `${kb}px`); root.setProperty('--vvh', `${h}px`);
+    const el = document.activeElement, sh = sheetStack.at(-1)?.sh; // keep the field you're typing in above the keyboard
+    if (kb && sh?.contains(el)) { const a = el.getBoundingClientRect(), b = sh.getBoundingClientRect(); if (a.bottom > b.bottom - 8 || a.top < b.top) el.scrollIntoView({ block: 'center' }); }
   };
-  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); fit();
+  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(fit); } };
+  vv.addEventListener('resize', soon); vv.addEventListener('scroll', soon); fit();
 }
 
 // ================================================================ boot
@@ -3091,7 +2985,12 @@ setInterval(() => { if (!document.hidden) refreshLink(); }, 5 * 60 * 1000);
 // A home-screen app on iPhone usually resumes from memory instead of reloading, so it would
 // never notice a new version. Check whenever it comes to the front, and reload into the new
 // version as soon as it's installed (but never while you're halfway through filling in a sheet).
-function applyUpdate() { if (sheetStack.length) reloadWhenFree = true; else location.reload(); }
+function applyUpdate() {
+  reloadWhenFree = true;
+  if (sheetStack.length || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.nodeName)) return; // tried again when the sheet closes or the field is left
+  saveSoon.now(); snapNow(); location.reload();
+}
+document.addEventListener('focusout', () => { if (reloadWhenFree) setTimeout(applyUpdate, 400); });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {

@@ -154,7 +154,7 @@ export function personalRecords(t, date) {
   return prs;
 }
 
-export const setLine = (sets, kind) => sets.map((s) => (kind === 'timed' ? `${s.sec || 0}s` : kind === 'bodyweight' && !(s.kg > 0) ? `${s.reps || 0}` : `${s.kg || 0}×${s.reps || 0}`)).join(' · ');
+export const setLine = (sets, kind) => sets.map((s) => (kind === 'timed' ? `${s.sec || 0}s` : kind === 'bodyweight' && !(s.kg > 0) ? `${s.reps || 0}` : `${s.kg || 0}×${s.reps || 0}`)).join(', ');
 /** What a day was called: the label saved with its workout, else today's plan for that weekday. */
 export const dayLabel = (t, date) => t.sessions?.[date]?.label || focusLabel(planFor(t, date));
 export const muscleLabel = (m) => MUSCLE_LABEL[m] || m;

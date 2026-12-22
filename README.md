@@ -99,52 +99,31 @@ Diet & food → Body → **Plan my weight goal**. It has two modes: **Reach it b
 
 Under the food card on Today:
 
-- **Daily target, goal weight, you burn:** tap the target or the goal weight to change them. The sheet shows the date you'd reach your goal while you type. A target you set here is also the overeating limit; if a weight plan was setting it, the plan stops setting it. "You burn" is your Whoop average over the last 7 days, else your weight plan's estimate, else the Body & goal estimate.
-- **App plan vs You:** the app plan is where you'd be eating your target every day since your starting weight. "You" is your real pace: the average of your last 7 finished days with food logged (burn from Whoop where you entered it, otherwise your usual burn). Each shows the date it reaches your goal and kg a week.
+- **Daily target, goal weight, you burn:** tap the target or the goal weight to change them. The sheet shows the date you'd reach your goal while you type. A target you set here is also the overeating limit; if a weight plan was setting it, the plan stops setting it. "You burn" is your WHOOP average over the last 7 days, else your weight plan's estimate, else the Body & goal estimate.
+- **App plan vs You:** the app plan is where you'd be eating your target every day since your starting weight. "You" is your real pace: the average of your last 7 finished days with food logged (burn from WHOOP where you entered it, otherwise your usual burn). Each shows the date it reaches your goal and kg a week.
 - **Chart:** the only weight chart in the app. It shows the app plan (blue dashed) against your line from the calories you logged (solid), your weigh-ins (dots), your pace from today onwards (dotted) and the goal line.
-- **Add eaten / Add burned:** a quick calorie entry for today, and today's Whoop total.
+- **Add calories burned:** today's total from WHOOP or your watch.
 
-### Progress and calories in & out
+### Weight and calories in & out
 
 Diet & food → Body starts with two cards.
 
-- **Progress:** your starting weight (tap it to set the weight and date, or use your first weigh-in), where you are now and how much you've lost, with a bar from start to target. Under it is a chart with two curves. The solid one is your real weigh-ins. The dashed one is where you *should* be each day from the calories you actually logged: start weight − (burned − eaten) ÷ 7,700. A day's deficit comes off the next morning. The readout says whether you're ahead of or behind that line.
-- **Calories in & out:** tap a day and type what you ate (leave it blank to use the food log) and the total calories burned that Whoop shows. It shows that day's deficit and the kilos it's worth. The card sums the last 7 finished days into an average deficit, kg a week and a date for your target, plus totals since your start date. Nothing here is a pre-set plan: it only uses the numbers you entered.
+- **Weight:** log today's weight, see every weigh-in, and your starting weight (tap it to set the weight and date, or use your first weigh-in), where you are now and how much you've lost, with a bar from start to target. The chart itself is on Today, under Goal forecast.
+- **Calories in & out:** tap a day and type what you ate (leave it blank to use the food log) and the total calories burned that WHOOP shows. It shows that day's deficit and the kilos it's worth. The card sums the last 7 finished days into an average deficit, kg a week and a date for your target, plus totals since your start date. Nothing here is a pre-set plan: it only uses the numbers you entered.
 
 The 7,700 figure is the usual rule of thumb, not a law. Water, salt and muscle move the scale around, so look at the trend over a week or two.
 
-### Look, motion and sound (2.0)
+### Look, motion and sound (3.0)
 
-The design idea is a **passbook**. The balance sits on a ruled page with a red margin line, lists are ledger lines inside one surface, and every figure is set in its own condensed face (Bricolage Grotesque, digits and money signs only, bundled in `fonts/figures.woff2`, OFL). Text uses the phone's own typeface. Each app wears its logo colour: red for money, green for steps, amber for food.
+Balance shares its look with the health dashboard: frosted glass cards over a still night photo, set in Manrope.
 
-- **Glass and depth:** only things that float (tab bar, + button, sheets, toasts, the lock) blur what's behind them and cast a shadow. Everything in the scrolling page is flat glass, which also keeps scrolling smooth on iPhone.
+- **One meaning per colour:** white marks what is chosen or what acts. Blue is the only accent. Green, red and the macro colours only ever mean data.
+- **Glass where it helps:** the cards of a screen and the bottom bar blur the photo. Long lists, pop-ups and everything inside a card are plain tints, because every blurred layer is redrawn on each frame of a scroll.
+- **Motion only answers a touch.** Buttons spring back, tabs swap with one short fade, pop-ups slide up and down, and the balance counts to its new value with a brief green or red. Nothing moves by itself. "Reduce Motion" turns it all off.
+- **Redrawing:** a screen is written as a whole page of HTML, but `setHTML` in `js/app.js` changes only the parts that differ, so typed text, the keyboard and scroll positions survive every update.
 - **Theme:** Settings → Theme has Dark, Light and Auto (follows the phone).
-- **Sound:** short taps, coins for money in and out, a low note for delete, a buzz for mistakes and a run of notes on unlock, generated in `js/sfx.js`. Turn it off in Settings → Sounds and haptics. Sounds mix with Spotify and other music instead of pausing it, and follow the ring/silent switch. "Play on silent" (iPhone, off by default) makes them play with the switch off, but iOS then pauses other apps' audio.
-
-The interface follows a checklist of UX and animation principles. Where each one shows up:
-
-| Principle | In the app |
-|---|---|
-| Squash & stretch | Buttons squash a little on press and spring back; the switch knob stretches as it travels |
-| Anticipation | The + turns as you press it, before the sheet opens |
-| Staging | A sheet dims everything behind it; the floating buttons step aside |
-| Follow through | The tab pill and toasts settle with a small overshoot |
-| Slow in & slow out | Everything eases; sheets arrive on an ease-out and leave on an ease-in |
-| Arcs | When money moves, a coin travels in an arc between the + button and the balance |
-| Secondary action | The balance counts to its new value and bumps as the coin lands |
-| Snappy timing | Presses answer in 70 ms; sheets open in about a third of a second and leave faster than they arrive |
-| Exaggerated feedback | The balance flashes green or red when it changes; a wrong amount or passcode shakes |
-| Solid drawing / depth | Shadows and blur mean "this floats". Flat means "this is the page" |
-| Fitts's law | The + button and the tab bar sit under the thumb; a long form's main button stays pinned at the bottom |
-| Bigger hit areas | Every button is at least 44 px; text links have padded touch areas |
-| Hick's law | A new entry shows amount, category, note and method; date, whose money and account are folded under one row. The top bar has three buttons, not four |
-| Miller's law | Settings is three short groups instead of nine loose cards |
-| Doherty threshold | Every tap gets an immediate visible or audible answer; long jobs (label reading) show progress |
-| Postel's law | Amount fields accept `1,200`, `₹500/-`, `Rs 80`, `1.5k`, `2 lakh` and sums like `120+80` |
-| Jakob's law | iOS-style grouped lists, switches, sheets you pull down, a back button top-left |
-| Frequency of use | Categories, whose-money tags, people and payees are listed most-used first; a new entry starts on the method and account you use most |
-
-Motion is off when the phone has "reduce motion" turned on. Switching tabs only fades; nothing slides.
+- **Sound:** short taps, a chime for money in and out, a low note for delete and a buzz for mistakes, generated in `js/sfx.js`. Turn it off in Settings → Sounds and haptics. Sounds mix with other music and follow the ring/silent switch. "Play on silent" (iPhone, off by default) plays them with the switch off, but iOS then pauses other apps' audio.
+- **Fits the thumb:** the tab bar and + sit at the bottom, a long form's main button stays pinned, and rarely used options are folded away.
 
 ### Passcode, hiding and updates
 
@@ -185,14 +164,13 @@ On iPhone, Pay offers GPay, PhonePe and Paytm buttons, because iOS doesn't route
 
 ## Tests
 
-Open http://127.0.0.1:5178/tests/ with the server running. The page runs about 45 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
+Open http://127.0.0.1:5178/tests/ with the server running. The page runs 125 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
 
 ## Code map
 
 ```
 index.html            page shell
-css/app.css           all styles, one system; tokens at the top (dark default, [data-theme=light], per-app accent)
-fonts/figures.woff2   the figures typeface (digits, ₹ and signs only)
+css/app.css           all styles, one system; tokens at the top (dark default, [data-theme=light])
 js/calc.js            pure money logic, no DOM; everything the tests cover
 js/nutrition.js       targets from body & goal, scaling foods, label text and barcode results (pure, tested)
 js/foods.js           built-in food list and search
@@ -237,6 +215,7 @@ tests/index.html      browser test runner
 
 ## Privacy and limits
 
+- The background photo comes from Unsplash and the font from Google Fonts. Both are fetched once and then kept on the phone. Nothing about you is sent with those requests beyond what any image download includes.
 - Data never leaves the device unless you export it or connect your own dashboard (food, water, weight and training only). Clearing the browser's site data deletes it, so keep a backup file. A snapshot is also kept for each of the last 10 days you made changes.
 - The PIN is a privacy screen, not encryption. It's stored as a SHA-256 hash, and the data in localStorage is readable by anyone with access to the unlocked device's browser tools.
 - Pay only hands off to your UPI app through a `upi://` link. It never handles PINs or bank details. On a computer there's no UPI app, so use **Just log it**.
