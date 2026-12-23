@@ -6,7 +6,7 @@ import { repeatWeek } from './exercises.js';
 
 const KEY = 'ledger.v1';
 const SNAP_KEY = 'ledger.snapshots';
-export const VERSION = '3.2.0';
+export const VERSION = '3.3.0';
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
@@ -44,7 +44,7 @@ function migrate(s) {
     settings: { ...d.settings, ...(s.settings || {}) },
     entries: Array.isArray(s.entries) ? s.entries : [],
     health: { ...d.health, ...(s.health || {}), days: (s.health && s.health.days) || {} },
-    training: { ...d.training, ...(s.training || {}), plan: repeatWeek(s.training?.plan || d.training.plan), sessions: s.training?.sessions || {}, attendance: s.training?.attendance || {}, custom: s.training?.custom || [], since: s.training?.since ?? null },
+    training: { ...d.training, ...(s.training || {}), plan: repeatWeek(s.training?.plan || d.training.plan), sessions: s.training?.sessions || {}, swaps: s.training?.swaps || {}, attendance: s.training?.attendance || {}, custom: s.training?.custom || [], since: s.training?.since ?? null },
   };
 }
 

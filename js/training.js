@@ -3,22 +3,25 @@
 // state.training = {
 //   plan:       { 0..6: { focus: ['chest','triceps'], exercises: ['ex:…'] } }   // JS weekday, 0 = Sunday
 //   sessions:   { 'YYYY-MM-DD': { items: [{ ex, sets: [{ kg, reps, sec, done }], min, km, kcal, done }], at, finished } }
+//   swaps:      { 'YYYY-MM-DD': { focus, exercises } }                          // a date you switched to another workout
 //   attendance: { 'YYYY-MM-DD': 'present' | 'absent' }
 //   custom:     [{ id, name, muscle, type, equip, met }]                         // exercises you added
 // }
 // On an injury day (state.health.days[d].injury, set from Health or Diet & food) training is up to you: a workout
 // counts as present, and not training never counts as absent.
 import { parseDate } from './calc.js';
-import { exerciseById, defaultPlan, GROUPS, MUSCLE_LABEL } from './exercises.js';
+import { exerciseById, defaultPlan, suggestFor, GROUPS, MUSCLE_LABEL } from './exercises.js';
 
 export function defaultTraining() {
-  return { plan: defaultPlan(), sessions: {}, attendance: {}, custom: [], minutesPerSet: 2.5, since: null }; // since: the day you started using Training
+  return { plan: defaultPlan(), sessions: {}, swaps: {}, attendance: {}, custom: [], minutesPerSet: 2.5, since: null }; // since: the day you started using Training
 }
 
 export const weekday = (date) => parseDate(date).getDay();
 export const DAYS = [[1, 'Monday'], [2, 'Tuesday'], [3, 'Wednesday'], [4, 'Thursday'], [5, 'Friday'], [6, 'Saturday'], [0, 'Sunday']];
 
-export const planFor = (t, date) => t.plan?.[weekday(date)] || { focus: [], exercises: [] };
+/** The weekly plan for a date's weekday, and what that date really is: the workout you switched it to, else the plan. */
+export const usualFor = (t, date) => t.plan?.[weekday(date)] || { focus: [], exercises: [] };
+export const planFor = (t, date) => t.swaps?.[date] || usualFor(t, date);
 export const isRest = (pd) => !pd?.focus?.length && !pd?.exercises?.length;
 export function focusLabel(pd) {
   if (isRest(pd)) return 'Rest day';
@@ -33,6 +36,28 @@ export function twinDays(plan, w) {
   return k ? DAYS.map(([x]) => x).filter((x) => x !== w && key(plan[x]) === k) : [];
 }
 export const sameExercises = (a, b) => (a?.exercises || []).join() === (b?.exercises || []).join();
+const focusKey = (p) => [...(p?.focus || [])].sort().join();
+export const sameWorkout = (a, b) => focusKey(a) === focusKey(b) && sameExercises(a, b);
+
+/** The different workouts in your week, each once, with the days it's on: what a day can be switched to. */
+export function weekWorkouts(plan) {
+  const out = [];
+  for (const [w, name] of DAYS) {
+    const p = plan?.[w]; if (isRest(p)) continue;
+    const had = out.find((x) => sameWorkout(x, p)); if (had) had.days.push(name); else out.push({ focus: [...p.focus], exercises: [...p.exercises], days: [name] });
+  }
+  return out;
+}
+/** Exercises for muscles you picked: that workout if your week has it, else your own exercises for them, else suggestions. */
+export function exercisesFor(t, focus) {
+  const week = weekWorkouts(t.plan), same = week.find((p) => focusKey(p) === focusKey({ focus })); if (same) return [...same.exercises];
+  const mine = [...new Set(week.flatMap((p) => p.exercises))], most = focus.includes('full') ? 2 : 4, out = [];
+  for (const f of focus) {
+    const has = (GROUPS[f]?.muscles || []).flatMap((m) => mine.filter((id) => exerciseById(id, t.custom)?.muscle === m).slice(0, most));
+    out.push(...(has.length ? has : suggestFor([f])));
+  }
+  return [...new Set(out)];
+}
 
 /** How an exercise is logged: weight × reps, reps (+ extra kg), seconds held, or minutes for cardio and yoga. */
 export function logKind(ex) {
@@ -104,11 +129,30 @@ export function newItem(t, id, date) {
   return { ex: id, sets: base };
 }
 
+export const hasLogged = (t, date) => !!t.sessions?.[date]?.items.some((i) => hasWork(i, logKind(exerciseById(i.ex, t.custom))));
+/**
+ * Switch one date to another workout ({ focus, exercises }, empty for rest). The weekly plan stays as it is. If the
+ * workout was already started, sets you ticked are kept and the rest makes way for the new exercises. Returns undo().
+ */
+export function switchDay(t, date, to) {
+  t.swaps ||= {};
+  const was = { swap: t.swaps[date], ses: t.sessions[date] && JSON.parse(JSON.stringify(t.sessions[date])) }, s = t.sessions[date];
+  if (sameWorkout(to, usualFor(t, date))) delete t.swaps[date]; else t.swaps[date] = { focus: [...to.focus], exercises: [...to.exercises] };
+  if (s) {
+    const done = s.items.filter((i) => hasWork(i, logKind(exerciseById(i.ex, t.custom)))), muscles = to.focus.flatMap((f) => GROUPS[f]?.muscles || []);
+    const onlyName = s.finished && done.some((i) => muscles.includes(exerciseById(i.ex, t.custom)?.muscle)); // finished with these muscles already: it just had the wrong name
+    const add = onlyName ? [] : to.exercises.filter((id) => !done.some((i) => i.ex === id));
+    s.items = [...done, ...add.map((id) => newItem(t, id, date))]; s.label = focusLabel(to);
+    if (add.length) s.finished = false;
+    if (!s.items.length) delete t.sessions[date];
+  }
+  return () => { if (was.swap) t.swaps[date] = was.swap; else delete t.swaps[date]; if (was.ses) t.sessions[date] = was.ses; else delete t.sessions[date]; };
+}
+
 /** What a day is: injury, rest, present, absent, or still open. Attendance you set wins; logged sets count as present.
     An injury day is 'present' if you trained, otherwise 'injury', never absent. */
 export function dayStatus(t, healthDay, date, today) {
-  const att = t.attendance?.[date], s = t.sessions?.[date];
-  const logged = !!s && s.items.some((i) => hasWork(i, logKind(exerciseById(i.ex, t.custom))));
+  const att = t.attendance?.[date], logged = hasLogged(t, date);
   if (healthDay?.injury) return att === 'present' || logged ? 'present' : 'injury';
   if (att === 'present' || att === 'absent') return att;
   if (logged) return 'present';
@@ -155,6 +199,6 @@ export function personalRecords(t, date) {
 }
 
 export const setLine = (sets, kind) => sets.map((s) => (kind === 'timed' ? `${s.sec || 0}s` : kind === 'bodyweight' && !(s.kg > 0) ? `${s.reps || 0}` : `${s.kg || 0}×${s.reps || 0}`)).join(', ');
-/** What a day was called: the label saved with its workout, else today's plan for that weekday. */
+/** What a day was called: the label saved with its workout, else what you switched it to, else the plan for that weekday. */
 export const dayLabel = (t, date) => t.sessions?.[date]?.label || focusLabel(planFor(t, date));
 export const muscleLabel = (m) => MUSCLE_LABEL[m] || m;

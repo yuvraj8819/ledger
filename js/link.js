@@ -102,10 +102,11 @@ export function payload(state, today) {
   return out;
 }
 
-/** Your weekly gym plan, by weekday (0 = Sunday), for the dashboard's "next lift", plus any coming days you changed. */
+/** Your weekly gym plan, by weekday (0 = Sunday), for the dashboard's "next lift", plus coming days you changed and days of the last four weeks you switched. */
 export function planPayload(t, today) {
   const list = (ids) => ids.map((id) => exerciseById(id, t.custom)).filter(Boolean).map((e) => ({ name: e.name, muscle: e.muscle }));
-  const days = Object.entries(t.sessions || {}).filter(([d, s]) => today && d >= today && s.items.length).map(([d, s]) => [d, { label: T.dayLabel(t, d), rest: false, exercises: list(s.items.map((i) => i.ex)) }]);
+  const own = !today ? [] : [...Object.keys(t.sessions || {}).filter((d) => d >= today && t.sessions[d].items.length), ...Object.keys(t.swaps || {}).filter((d) => d >= T.addDay(today, -28))];
+  const days = [...new Set(own)].sort().map((d) => { const s = t.sessions[d], ids = s?.items.length ? s.items.map((i) => i.ex) : T.planFor(t, d).exercises; return [d, { label: T.dayLabel(t, d), rest: !ids.length, exercises: list(ids) }]; });
   return Object.assign(Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((w) => { const p = t.plan?.[w] || { focus: [], exercises: [] };
     return [w, { label: T.focusLabel(p), rest: T.isRest(p), exercises: list(p.exercises) }]; })), days.length ? { days: Object.fromEntries(days) } : {});
 }

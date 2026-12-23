@@ -143,6 +143,7 @@ Health → Setup → **Dashboard & WHOOP** connects Balance to your own private 
 ### Training (the fourth app)
 
 - **Your week** (Plan tab): Monday chest & triceps, Tuesday back & biceps, Wednesday legs, Thursday chest & triceps (repeats Monday), Friday back & biceps (repeats Tuesday), Saturday shoulders & arms, Sunday rest. Tap a day to change its muscles and exercises, reorder them, or fill in suggestions. When two days train the same muscles, saving one can save the other too. **Reset to my split** brings the default back.
+- **Did something else?** Tap **Switch** on any day in Today (past, today or coming) and tap the workout you did: one of your own, a rest day, or any muscles. Only that date changes, never the week. Sets you already ticked are kept.
 - **Coming days**: move ahead with the arrows in Today. **Edit this day** changes the exercises, sets, kg and reps for that date only; **Edit every Thursday** changes the weekly plan. **Back to my plan** undoes a day's changes.
 - **Today**: the day's plan, then **Start workout**. Every exercise lists its sets: weight × reps for weights, reps (+ extra kg) for bodyweight, seconds for holds, and minutes / km / kcal for cardio and yoga. Last time's numbers are filled in ready to beat; tick each set when it's done. A summary shows sets, kg lifted, time and calories (estimates: MET × body weight × time) and any new personal best (estimated 1-rep max).
 - **Present / Absent** for every day. Logging sets counts as present. Training days you didn't mark count as absent, but only from the day you first opened Training. On **injury days** (set in Health, Diet & food or here) you can still train: a workout counts as present, and a day off isn't counted as absent.
@@ -164,7 +165,7 @@ On iPhone, Pay offers GPay, PhonePe and Paytm buttons, because iOS doesn't route
 
 ## Tests
 
-Open http://127.0.0.1:5178/tests/ with the server running. The page runs 128 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
+Open http://127.0.0.1:5178/tests/ with the server running. The page runs 132 checks on the money, health and nutrition logic: balances, transfers, safe to spend, people owed, recurring bills, rewind, calculator, UPI links, CSV and backups, and prints a pass/fail list.
 
 ## Code map
 

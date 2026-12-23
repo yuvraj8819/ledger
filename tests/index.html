@@ -910,6 +910,32 @@ test('training: a day set up ahead is planned, not done, and reaches the dashboa
   eq([LK.planPayload(t, '2026-12-25').days, LK.planPayload(T.defaultTraining(), now).days], [undefined, undefined]);
   eq(LK.payload({ health: { ...HS({}).health }, training: t }, now)[day], undefined);
 });
+test('training: switch one date to another workout, the week stays the same', () => {
+  const t = T.defaultTraining(), wed = '2026-12-23', next = '2026-12-30', week = T.weekWorkouts(t.plan), sh = week.find((p) => p.focus.includes('shoulders'));
+  eq(week.map((p) => p.days), [['Monday', 'Thursday'].slice(0, T.sameWorkout(t.plan[1], t.plan[4]) ? 2 : 1), ['Tuesday', 'Friday'], ['Wednesday'], ['Saturday']]);
+  const undo = T.switchDay(t, wed, sh); eq([T.focusLabel(T.planFor(t, wed)), T.focusLabel(T.planFor(t, next)), T.dayLabel(t, wed)], ['Shoulders & Arms', 'Legs', 'Shoulders & Arms']);
+  eq(T.newSession(t, wed).items.map((i) => i.ex), sh.exercises); undo(); eq([T.dayLabel(t, wed), t.swaps], ['Legs', {}]);
+  T.switchDay(t, wed, sh); T.switchDay(t, wed, t.plan[3]); eq(t.swaps, {}, 'switching back leaves nothing behind');
+  T.switchDay(t, wed, { focus: [], exercises: [] }); eq(T.dayStatus(t, {}, wed, '2026-12-24'), 'rest');
+});
+test('training: switching a started workout keeps the sets you ticked', () => {
+  const t = T.defaultTraining(), wed = '2026-12-23', sh = t.plan[6];
+  t.sessions[wed] = T.newSession(t, wed); T.switchDay(t, wed, sh); eq([t.sessions[wed].items.map((i) => i.ex).join(), t.sessions[wed].label], [sh.exercises.join(), 'Shoulders & Arms']);
+  Object.assign(t.sessions[wed].items[1].sets[0], { kg: 10, reps: 12, done: true }); t.sessions[wed].finished = true;
+  const undo = T.switchDay(t, wed, t.plan[3]), s = t.sessions[wed]; eq([s.items[0].ex, s.items[0].sets[0].kg, s.items.length, s.finished], [sh.exercises[1], 10, 1 + t.plan[3].exercises.length, false]); eq(T.hasLogged(t, wed), true);
+  undo(); eq([t.sessions[wed].items.length, t.sessions[wed].finished, t.sessions[wed].label], [sh.exercises.length, true, 'Shoulders & Arms']);
+  T.switchDay(t, wed, { focus: ['shoulders'], exercises: T.exercisesFor(t, ['shoulders']) }); eq([t.sessions[wed].items.length, t.sessions[wed].finished, t.sessions[wed].label], [1, true, 'Shoulders'], 'finished with the right muscles: only the name changes');
+});
+test('training: exercises for picked muscles come from your week first, then suggestions', () => {
+  const t = T.defaultTraining(), of = (f) => T.exercisesFor(t, f), muscles = (ids) => [...new Set(ids.map((id) => EX.exerciseById(id).muscle))];
+  eq(muscles(of(['shoulders'])), ['shoulders']); eq(of(['shoulders']).every((id) => t.plan[6].exercises.includes(id)), true); eq(of(['triceps', 'chest']), t.plan[1].exercises);
+  eq([of(['core']).length > 0, muscles(of(['core'])), of(['cardio']).length], [true, ['core'], 2]);
+  for (const k of Object.keys(EX.GROUPS)) { const x = of([k]); eq(x.length > 0 && x.length <= 14 && new Set(x).size === x.length, true, k); }
+});
+test('link: a switched day reaches the dashboard, for four weeks', () => {
+  const t = T.defaultTraining(); T.switchDay(t, '2026-12-23', t.plan[6]); T.switchDay(t, '2026-11-01', t.plan[6]); T.switchDay(t, '2026-12-26', { focus: [], exercises: [] });
+  const p = LK.planPayload(t, '2026-12-24').days; eq(Object.keys(p), ['2026-12-23', '2026-12-26']); eq([p['2026-12-23'].label, p['2026-12-23'].rest, p['2026-12-23'].exercises.some((e) => e.muscle === 'shoulders'), p['2026-12-26'].rest], ['Shoulders & Arms', false, true, true]);
+});
 test('link: your goal, pace and what you burn come from the dashboard', () => {
   eq(LK.goalsFrom({ goalKg: 80, paceKg: 0.7, other: 1 }), { goalKg: 80, paceKg: 0.7 }); eq(LK.goalsFrom({ goalKg: 'x', paceKg: 9 }), null); eq(LK.goalsFrom(undefined), null);
   const days = { '2026-12-10': { burned: 9000, closed: true }, '2026-12-19': { burned: 2400, closed: true }, '2026-12-20': { burned: 2600, closed: true }, '2026-12-21': { burned: null, closed: true }, '2026-12-22': { burned: 900, closed: false } };

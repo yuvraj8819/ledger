@@ -320,6 +320,13 @@ export function defaultPlan() {
   });
 }
 
+/** Exercises to start from for some muscle groups: the library's first few for each muscle. */
+export function suggestFor(focus) {
+  const out = [];
+  for (const m of new Set(focus.flatMap((k) => GROUPS[k]?.muscles || []))) for (const e of EXERCISES.filter((x) => x.muscle === m && (x.type === 'weights' || m === 'cardio')).slice(0, m === 'cardio' ? 2 : 3)) out.push(e.id);
+  return [...new Set(out)];
+}
+
 const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
 /** Search the library (and your own exercises) by name, alias, muscle, type or equipment. Every word must match. */
 export function searchExercises(query, { custom = [], muscles = null, type = null, limit = 80 } = {}) {

@@ -2540,11 +2540,12 @@ function trainView() {
       <button class="dchip ${st === 'present' ? 'on' : ''}" aria-pressed="${st === 'present'}" data-act="t-att" data-v="present" data-d="${d}">Present</button>
       ${hurt ? '' : `<button class="dchip ${st === 'absent' ? 'on' : ''}" aria-pressed="${st === 'absent'}" data-act="t-att" data-v="absent" data-d="${d}">Absent</button>`}
       <button class="dchip ${hurt ? 'on' : ''}" aria-pressed="${hurt}" data-act="h-injury" data-d="${d}">Injured</button></div>`;
+  const usual = T.usualFor(t, d), swapped = !!t.swaps?.[d], instead = T.isRest(usual) ? 'usually a rest day' : `instead of ${T.focusLabel(usual)}`;
   const n = (s ? s.items : pd.exercises).length, count = `${n} exercise${n === 1 ? '' : 's'}`, every = T.DAYS.find((x) => x[0] === T.weekday(d))[1];
-  const line = rest ? 'Walk, stretch, sleep' : hurt ? `Injury day. Train only if it feels okay, a day off isn’t an absence.` : future && s ? `${count}, changed for this day only` : count;
+  const line = rest ? (swapped ? `Instead of ${T.focusLabel(usual)}` : 'Walk, stretch, sleep') : hurt ? `Injury day. Train only if it feels okay, a day off isn’t an absence.` : swapped ? `${count}, ${instead}` : future && s ? `${count}, changed for this day only` : count;
   const starts = future ? tBtnRow(`<button class="btn accent" data-act="t-start" ${rest ? 'data-empty="1"' : ''}>${rest ? 'Add a workout' : 'Edit this day'}</button><button class="btn" data-act="t-planday" data-w="${T.weekday(d)}">Edit every ${every}</button>`)
-    : st === 'absent' ? '' : tBtnRow(rest ? '<button class="btn" data-act="t-start" data-empty="1">Train anyway</button>' : `<button class="btn accent" data-act="t-start">Start workout</button><button class="btn" data-act="t-planday" data-w="${T.weekday(d)}">Edit plan</button>`);
-  const head = `<section class="card t-head"><div class="t-big">${esc(T.focusLabel(pd))}</div><div class="s">${line}</div>${att}${s ? '' : starts}</section>`;
+    : st === 'absent' ? '' : tBtnRow(rest ? '<button class="btn" data-act="t-start" data-empty="1">Train anyway</button>' : `<button class="btn accent" data-act="t-start">Start workout</button>${swapped ? '' : `<button class="btn" data-act="t-planday" data-w="${T.weekday(d)}">Edit plan</button>`}`);
+  const head = `<section class="card t-head"><div class="t-top"><div class="t-big">${esc(T.focusLabel(pd))}</div><button class="chip" data-act="t-switch" aria-label="Switch to another workout">Switch</button></div><div class="s">${line}</div>${att}${s ? '' : starts}</section>`;
   if (!s) {
     if (st === 'absent') return nav + head;
     const list = pd.exercises.map((id) => { const ex = exOf(id), last = T.lastPerformance(t, id, d), kind = T.logKind(ex);
@@ -2590,7 +2591,7 @@ function tplanView() {
       <div class="mid"><div class="t">${esc(name)}${w === wd ? '<span class="tag">today</span>' : ''}</div><div class="s">${esc(T.focusLabel(pd))}${T.isRest(pd) ? '' : `, ${pd.exercises.length} exercises`}</div></div><span class="chev">${I.chev}</span></button>`; }).join('');
   return `<div class="section-head first"><h2>Your week</h2></div>
     <div class="list">${rows}</div>
-    <p class="hint">Tap a day to change it every week. To change one date only, open it in Today.</p>
+    <p class="hint">Tap a day to change it every week. To change one date only, open it in Today and tap Switch.</p>
     ${tBtnRow(`<button class="btn" data-act="t-reset">Reset to my split</button><button class="btn" data-act="t-progress">Exercise progress</button>`)}`;
 }
 
@@ -2647,6 +2648,27 @@ function pickExercise(onPick, { title = 'Add exercise', first = [] } = {}) {
   });
 }
 
+/** Did something else that day? Tap it: one of your own workouts, or any muscles. Only that date changes. */
+function switchSheet(d) {
+  const t = TR(), week = T.weekWorkouts(t.plan), cur = T.planFor(t, d), ticked = T.hasLogged(t, d), pick = [];
+  const use = (to) => {
+    const undo = T.switchDay(t, d, to); closeSheet(); commit();
+    toast(`${fmtDay(d)}: ${T.focusLabel(to)}${ticked ? ', the sets you ticked are kept' : ''}`, { label: 'Undo', run: () => { undo(); commit(); } });
+  };
+  const row = (i, title, sub, on) => `<button class="row" data-sw="${i}" aria-pressed="${on}"><div class="mid"><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div>${on ? `<span class="t-on">${I.check}</span>` : ''}</button>`;
+  const body = () => `<div class="list">${week.map((p, i) => row(i, T.focusLabel(p), `${p.days.join(' & ')}, ${p.exercises.length} exercise${p.exercises.length === 1 ? '' : 's'}`, T.sameWorkout(p, cur))).join('')}${ticked ? '' : row('rest', 'Rest day', 'No workout', T.isRest(cur))}</div>
+    <div class="section-head"><h2>Or pick the muscles</h2></div>
+    <div class="chips wrap">${Object.entries(E.GROUPS).map(([k, g]) => `<button class="chip ${pick.includes(k) ? 'on' : ''}" aria-pressed="${pick.includes(k)}" data-sm="${k}">${g.label}</button>`).join('')}</div>
+    <p class="hint">Only this day changes. Your week stays the same.</p>
+    ${pick.length ? `<div class="btn-row stick"><button class="btn accent" data-sgo>Switch to ${esc(T.focusLabel({ focus: pick }))}</button></div>` : ''}`;
+  const sh = openSheet(d > lifeToday() ? 'Switch workout' : 'What did you train?', body()), el = $('.sheet-body', sh);
+  sh.addEventListener('click', (ev) => {
+    const r = ev.target.closest('[data-sw]'); if (r) return use(week[r.dataset.sw] || { focus: [], exercises: [] });
+    const m = ev.target.closest('[data-sm]'); if (m) { const k = m.dataset.sm, at = pick.indexOf(k); if (at < 0) pick.push(k); else pick.splice(at, 1); return setHTML(el, body()); }
+    if (ev.target.closest('[data-sgo]')) use({ focus: [...pick], exercises: T.exercisesFor(t, pick) });
+  });
+}
+
 function planDaySheet(w) {
   const t = TR(), name = T.DAYS.find((x) => x[0] === w)[1];
   const copy = (x) => JSON.parse(JSON.stringify(x)), pd = copy(t.plan[w] || { focus: [], exercises: [] });
@@ -2672,8 +2694,7 @@ function planDaySheet(w) {
     const mv = ev.target.closest('[data-pmv]'); if (mv) { const [i, dir] = mv.dataset.pmv.split(':').map(Number); const j = i + dir; [pd.exercises[i], pd.exercises[j]] = [pd.exercises[j], pd.exercises[i]]; return redraw(); }
     const rm = ev.target.closest('[data-prm]'); if (rm) { pd.exercises.splice(Number(rm.dataset.prm), 1); return redraw(); }
     if (ev.target.closest('[data-psug]')) {
-      const want = pd.focus.flatMap((k) => E.GROUPS[k].muscles);
-      for (const m of want) for (const e of E.EXERCISES.filter((x) => x.muscle === m && (x.type === 'weights' || m === 'cardio')).slice(0, m === 'cardio' ? 2 : 3)) if (!pd.exercises.includes(e.id)) pd.exercises.push(e.id);
+      for (const id of E.suggestFor(pd.focus)) if (!pd.exercises.includes(id)) pd.exercises.push(id);
       return redraw();
     }
     if (ev.target.closest('[data-pboth]')) { both = !both; return redraw(); }
@@ -2709,8 +2730,8 @@ document.addEventListener('click', async (ev) => {
     case 't-shift': { const n = C.addDays(trainDay(), Number(el.dataset.n)); ui.tday = n === lifeToday() ? null : n; render(); break; }
     case 't-open': closeAllSheets(); ui.tday = d === lifeToday() ? null : d; if (ui.tab !== 'train') openTab('train'); else { render(); window.scrollTo(0, 0); } break;
     case 't-start': { if (!ensureSession(trainDay(), { empty: !!el.dataset.empty })) break; commit(trainDay() > lifeToday() ? 'Change anything, it saves by itself' : 'Workout started'); break; }
-    case 't-unplan': { const day = trainDay(), was = t.sessions[day]; if (!was) break; delete t.sessions[day]; commit();
-      toast(`${fmtDay(day)} is back to your plan`, { label: 'Undo', run: () => { t.sessions[day] = was; commit(); } }); break; }
+    case 't-unplan': { const day = trainDay(), was = t.sessions[day], swap = t.swaps?.[day]; if (!was) break; delete t.sessions[day]; if (swap) delete t.swaps[day]; commit();
+      toast(`${fmtDay(day)} is back to your plan`, { label: 'Undo', run: () => { t.sessions[day] = was; if (swap) t.swaps[day] = swap; commit(); } }); break; }
     case 't-add': pickExercise((id) => { const ses = ensureSession(trainDay(), { empty: true }); if (!ses) return; ses.items.push(T.newItem(t, id, trainDay())); commit(`${exOf(id)?.name} added`); }); break;
     case 't-addset': { const it = s?.items[i]; if (!it) break; const prev = it.sets.at(-1); it.sets.push({ kg: prev?.kg ?? null, reps: prev?.reps ?? null, sec: prev?.sec ?? null, done: false }); S.save(state); render(); sendSoon(); break; }
     case 't-rmset': { const it = s?.items[i]; if (!it) break; it.sets.splice(j, 1); S.save(state); render(); sendSoon(); break; }
@@ -2735,6 +2756,7 @@ document.addEventListener('click', async (ev) => {
       if (t.attendance[d] === v) delete t.attendance[d]; else t.attendance[d] = v;
       commit(t.attendance[d] ? `${fmtDay(d)}: ${v}` : `${fmtDay(d)}: not marked`); break;
     }
+    case 't-switch': switchSheet(trainDay()); break;
     case 't-planday': planDaySheet(Number(el.dataset.w)); break;
     case 't-reset': if (await ask('Reset your week?', 'Monday chest & triceps, Tuesday back & biceps, Wednesday legs, Thursday chest & triceps, Friday back & biceps, Saturday shoulders & arms, Sunday rest. Your logged workouts stay.', 'Reset')) { t.plan = E.defaultPlan(); commit('Week reset to your split'); } break;
     case 't-progress': { // the ones you've done, latest first
